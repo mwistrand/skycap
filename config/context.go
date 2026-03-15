@@ -27,7 +27,6 @@ func ResolveContext() (*AppContext, error) {
 func resolveContextFrom(startDir, globalDir string) (*AppContext, error) {
 	ctx := &AppContext{}
 
-	// 1. Check .skycaprc
 	projectCfg, _, err := FindProjectConfig(startDir)
 	if err != nil {
 		return nil, err
@@ -36,7 +35,6 @@ func resolveContextFrom(startDir, globalDir string) (*AppContext, error) {
 		ctx.ProductSlug = projectCfg.Product
 	}
 
-	// 2. Fall back to context.json for anything not set by .skycaprc
 	saved, err := loadContextJSON(globalDir)
 	if err != nil {
 		return nil, err
@@ -45,7 +43,6 @@ func resolveContextFrom(startDir, globalDir string) (*AppContext, error) {
 		if ctx.ProductSlug == "" {
 			ctx.ProductSlug = saved.ProductSlug
 		}
-		// Feature and session always come from context.json
 		ctx.FeatureSlug = saved.FeatureSlug
 		ctx.SessionID = saved.SessionID
 	}

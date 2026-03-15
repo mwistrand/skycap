@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// CreateSession starts a new session for a product, optionally scoped to a feature.
 func (s *SQLiteStore) CreateSession(ctx context.Context, productID string, featureID *string, purpose string) (*Session, error) {
 	id := uuid.New().String()
 	now := time.Now().UTC()
@@ -39,6 +40,7 @@ func (s *SQLiteStore) CreateSession(ctx context.Context, productID string, featu
 	}, nil
 }
 
+// ListSessions returns sessions for a product, optionally filtered by feature.
 func (s *SQLiteStore) ListSessions(ctx context.Context, productID string, featureID *string) ([]Session, error) {
 	var rows *sql.Rows
 	var err error
@@ -70,6 +72,7 @@ func (s *SQLiteStore) ListSessions(ctx context.Context, productID string, featur
 	return sessions, rows.Err()
 }
 
+// SaveCheckpoint persists a conversation checkpoint within a session.
 func (s *SQLiteStore) SaveCheckpoint(ctx context.Context, sessionID string, note string, messages json.RawMessage) (*Checkpoint, error) {
 	id := uuid.New().String()
 	now := time.Now().UTC()
@@ -97,6 +100,7 @@ func (s *SQLiteStore) SaveCheckpoint(ctx context.Context, sessionID string, note
 	}, nil
 }
 
+// GetLatestCheckpoint returns the most recent checkpoint for a session, or (nil, nil) if none.
 func (s *SQLiteStore) GetLatestCheckpoint(ctx context.Context, sessionID string) (*Checkpoint, error) {
 	row := s.db.QueryRowContext(ctx,
 		`SELECT id, session_id, note, messages, created_at

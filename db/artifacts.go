@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// RecordArtifact records a generated artifact for a product, optionally scoped to a feature.
 func (s *SQLiteStore) RecordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string) (*Artifact, error) {
 	id := uuid.New().String()
 	now := time.Now().UTC()
@@ -39,6 +40,7 @@ func (s *SQLiteStore) RecordArtifact(ctx context.Context, productID string, feat
 	}, nil
 }
 
+// ListArtifacts returns artifacts for a product, optionally filtered by feature.
 func (s *SQLiteStore) ListArtifacts(ctx context.Context, productID string, featureID *string) ([]Artifact, error) {
 	var rows *sql.Rows
 	var err error

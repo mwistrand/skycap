@@ -70,8 +70,6 @@ func WriteProjectConfig(dir string, cfg *ProjectConfig) error {
 	}
 	defer f.Close()
 
-	fmt.Fprintln(f, "# Created by skycap init — safe to commit")
-
 	enc := toml.NewEncoder(f)
 	if err := enc.Encode(cfg); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)

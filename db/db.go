@@ -46,8 +46,6 @@ func Migrate(db *sql.DB) error {
 		return nil
 	}
 
-	// Schema is outdated or uninitialized. Drop any existing tables to
-	// avoid conflicts with a changed schema, then recreate everything.
 	if err := dropAll(db); err != nil {
 		return err
 	}

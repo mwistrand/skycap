@@ -1,0 +1,85 @@
+package tui
+
+import (
+	"fmt"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+// ContextBar displays the current product/feature context at the top of the TUI.
+type ContextBar struct {
+	productName   string
+	featureName   string
+	sessionCount  int
+	artifactStats string // e.g. "2 of 4"
+	width         int
+}
+
+// NewContextBar creates a context bar with no active context.
+func NewContextBar() ContextBar {
+	return ContextBar{}
+}
+
+// SetProduct switches to product mode.
+func (c *ContextBar) SetProduct(name string) {
+	c.productName = name
+	c.featureName = ""
+}
+
+// SetFeature switches to feature mode.
+func (c *ContextBar) SetFeature(name string) {
+	c.featureName = name
+}
+
+// ClearFeature returns to product mode.
+func (c *ContextBar) ClearFeature() {
+	c.featureName = ""
+}
+
+// SetWidth updates the bar width on resize.
+func (c *ContextBar) SetWidth(w int) {
+	c.width = w
+}
+
+// SetStats updates session count and artifact summary.
+func (c *ContextBar) SetStats(sessions int, artifactStats string) {
+	c.sessionCount = sessions
+	c.artifactStats = artifactStats
+}
+
+// InFeatureMode returns true if a feature is active.
+func (c *ContextBar) InFeatureMode() bool {
+	return c.featureName != ""
+}
+
+// View renders the context bar.
+func (c *ContextBar) View() string {
+	if c.productName == "" {
+		return StyleContextBarBg.Width(c.width).Render(
+			StyleDimText.Render("  No product active — run /product open <name> or /init"),
+		)
+	}
+
+	var badge, breadcrumb string
+
+	if c.featureName != "" {
+		badge = StyleFeatureBadge.Render("FEATURE")
+		breadcrumb = StyleDimText.Render(c.productName) +
+			StyleDimText.Render(" › ") +
+			StyleFeatureName.Render(c.featureName)
+	} else {
+		badge = StyleProductBadge.Render("PRODUCT")
+		breadcrumb = StyleProductName.Render(c.productName)
+	}
+
+	var stats string
+	if c.artifactStats != "" {
+		stats = StyleDimText.Render(fmt.Sprintf("  %s artifacts", c.artifactStats))
+	}
+
+	left := badge + "  " + breadcrumb + stats
+
+	return StyleContextBarBg.Width(c.width).Render(
+		lipgloss.NewStyle().Padding(0, 1).Render(left),
+	)
+}

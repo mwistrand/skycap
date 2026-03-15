@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// CreateProduct inserts a new product with the given slug, name, and description.
 func (s *SQLiteStore) CreateProduct(ctx context.Context, slug, name, description string) (*Product, error) {
 	id := uuid.New().String()
 	now := time.Now().UTC()
@@ -39,6 +40,7 @@ func (s *SQLiteStore) CreateProduct(ctx context.Context, slug, name, description
 	}, nil
 }
 
+// GetProduct returns the product with the given slug, or (nil, nil) if not found.
 func (s *SQLiteStore) GetProduct(ctx context.Context, slug string) (*Product, error) {
 	row := s.db.QueryRowContext(ctx,
 		`SELECT id, slug, name, description, intake_data, intake_complete, created_at, updated_at
@@ -55,6 +57,7 @@ func (s *SQLiteStore) GetProduct(ctx context.Context, slug string) (*Product, er
 	return p, nil
 }
 
+// ListProducts returns all products ordered by creation time.
 func (s *SQLiteStore) ListProducts(ctx context.Context) ([]Product, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, slug, name, description, intake_data, intake_complete, created_at, updated_at
@@ -76,6 +79,7 @@ func (s *SQLiteStore) ListProducts(ctx context.Context) ([]Product, error) {
 	return products, rows.Err()
 }
 
+// UpdateProductIntake sets the intake data and completion status for a product.
 func (s *SQLiteStore) UpdateProductIntake(ctx context.Context, slug string, data json.RawMessage, complete bool) error {
 	result, err := s.db.ExecContext(ctx,
 		`UPDATE products SET intake_data = ?, intake_complete = ?, updated_at = ?

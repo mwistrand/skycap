@@ -7,8 +7,10 @@ import (
 	"regexp"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mwistrand/skycap/config"
 	"github.com/mwistrand/skycap/db"
+	"github.com/mwistrand/skycap/tui"
 	"github.com/spf13/cobra"
 )
 
@@ -21,9 +23,7 @@ func NewRootCmd() *cobra.Command {
 		Short: "Terminal-based product management assistant",
 		Long:  "Skycap guides developers from hazy product ideas to actionable artifacts.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// TODO(phase2): launch TUI
-			fmt.Println("skycap")
-			return nil
+			return runTUI()
 		},
 	}
 
@@ -31,6 +31,42 @@ func NewRootCmd() *cobra.Command {
 	root.AddCommand(newInitCmd())
 
 	return root
+}
+
+func runTUI() error {
+	globalCfg, err := config.LoadGlobal()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	path, err := dbPath()
+	if err != nil {
+		return err
+	}
+	database, err := db.Open(path)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer database.Close()
+
+	if err := db.Migrate(database); err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+
+	store := db.NewSQLiteStore(database)
+
+	appCtx, err := config.ResolveContext()
+	if err != nil {
+		return fmt.Errorf("resolve context: %w", err)
+	}
+
+	projectCfg, _, _ := config.FindProjectConfig("")
+
+	app := tui.NewApp(appCtx, store, globalCfg, projectCfg)
+	p := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
+
+	_, err = p.Run()
+	return err
 }
 
 func newVersionCmd() *cobra.Command {

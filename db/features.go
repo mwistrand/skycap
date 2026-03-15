@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// CreateFeature inserts a new feature under the given product.
 func (s *SQLiteStore) CreateFeature(ctx context.Context, productID, slug, name, description string) (*Feature, error) {
 	id := uuid.New().String()
 	now := time.Now().UTC()
@@ -40,6 +41,7 @@ func (s *SQLiteStore) CreateFeature(ctx context.Context, productID, slug, name, 
 	}, nil
 }
 
+// GetFeature returns the feature matching productID and slug, or (nil, nil) if not found.
 func (s *SQLiteStore) GetFeature(ctx context.Context, productID, slug string) (*Feature, error) {
 	row := s.db.QueryRowContext(ctx,
 		`SELECT id, product_id, slug, name, description, intake_data, intake_complete, created_at, updated_at
@@ -56,6 +58,7 @@ func (s *SQLiteStore) GetFeature(ctx context.Context, productID, slug string) (*
 	return f, nil
 }
 
+// ListFeatures returns all features for a product ordered by creation time.
 func (s *SQLiteStore) ListFeatures(ctx context.Context, productID string) ([]Feature, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, product_id, slug, name, description, intake_data, intake_complete, created_at, updated_at
@@ -77,6 +80,7 @@ func (s *SQLiteStore) ListFeatures(ctx context.Context, productID string) ([]Fea
 	return features, rows.Err()
 }
 
+// UpdateFeatureIntake sets the intake data and completion status for a feature.
 func (s *SQLiteStore) UpdateFeatureIntake(ctx context.Context, id string, data json.RawMessage, complete bool) error {
 	result, err := s.db.ExecContext(ctx,
 		`UPDATE features SET intake_data = ?, intake_complete = ?, updated_at = ?
