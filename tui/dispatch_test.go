@@ -364,3 +364,174 @@ func TestInitProductNotFound(t *testing.T) {
 	}
 }
 
+func TestSessionStart(t *testing.T) {
+	app := newTestApp(t)
+
+	if _, err := app.store.CreateProduct(ctx(), "skycap", "Skycap", ""); err != nil {
+		t.Fatalf("CreateProduct: %v", err)
+	}
+	app.ctx.ProductSlug = "skycap"
+
+	result, _ := app.tryDispatchCommand("/session start")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if app.session == nil {
+		t.Error("expected session to be created")
+	}
+	if app.dbSession == nil {
+		t.Error("expected DB session to be created")
+	}
+}
+
+func TestSessionCheckpoint(t *testing.T) {
+	app := newTestApp(t)
+
+	p, _ := app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.ctx.ProductSlug = "skycap"
+
+	// Start a session first.
+	app.tryDispatchCommand("/session start")
+
+	// Add some messages to the session.
+	app.session.AddUser("hello")
+	app.session.AddAssistant("hi there")
+
+	result, _ := app.tryDispatchCommand("/session checkpoint midpoint")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "Checkpoint saved") {
+		t.Errorf("unexpected message: %q", result.ChatMessages[0].Content)
+	}
+
+	// Verify checkpoint exists in DB.
+	sessions, _ := app.store.ListSessions(ctx(), p.ID, nil)
+	if len(sessions) == 0 {
+		t.Fatal("expected at least one session")
+	}
+	cp, _ := app.store.GetLatestCheckpoint(ctx(), sessions[0].ID)
+	if cp == nil {
+		t.Fatal("expected checkpoint to exist")
+	}
+	if !cp.Note.Valid || cp.Note.String != "midpoint" {
+		t.Errorf("note = %v, want 'midpoint'", cp.Note)
+	}
+}
+
+func TestSessionReset(t *testing.T) {
+	app := newTestApp(t)
+
+	app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.ctx.ProductSlug = "skycap"
+
+	app.tryDispatchCommand("/session start")
+	if app.session == nil {
+		t.Fatal("expected session")
+	}
+
+	result, _ := app.tryDispatchCommand("/session reset")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if app.session != nil {
+		t.Error("expected session to be nil after reset")
+	}
+}
+
+func TestSessionRequiresProduct(t *testing.T) {
+	app := newTestApp(t)
+
+	result, _ := app.tryDispatchCommand("/session start")
+	if result.Err == nil {
+		t.Fatal("expected error when no product active")
+	}
+}
+
+func TestProductNew(t *testing.T) {
+	app := newTestApp(t)
+
+	result, _ := app.tryDispatchCommand("/product new MyApp")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if result.SetProduct == nil {
+		t.Fatal("expected SetProduct")
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "Created product") {
+		t.Errorf("unexpected message: %q", result.ChatMessages[0].Content)
+	}
+	if app.session == nil {
+		t.Error("expected intake session to be started")
+	}
+}
+
+func TestFeatureNew(t *testing.T) {
+	app := newTestApp(t)
+
+	p, _ := app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.ctx.ProductSlug = "skycap"
+	_ = p
+
+	result, _ := app.tryDispatchCommand("/feature new Auth Flow")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if result.SetFeature == nil {
+		t.Fatal("expected SetFeature")
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "Created feature") {
+		t.Errorf("unexpected message: %q", result.ChatMessages[0].Content)
+	}
+}
+
+func TestToSlugSimple(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"My App", "my-app"},
+		{"Hello World 123", "hello-world-123"},
+		{"special!@#chars", "specialchars"},
+		{"--leading-trailing--", "leading-trailing"},
+		{"UPPER CASE", "upper-case"},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		got := toSlugSimple(tt.input)
+		if got != tt.want {
+			t.Errorf("toSlugSimple(%q) = %q, want %q", tt.input, got, tt.want)
+		}
+	}
+}
+
+func TestProductNewRequiresName(t *testing.T) {
+	app := newTestApp(t)
+	result, _ := app.tryDispatchCommand("/product new")
+	if result.Err == nil {
+		t.Fatal("expected error when no name given")
+	}
+}
+
+func TestSessionResumeNoSessions(t *testing.T) {
+	app := newTestApp(t)
+	app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.ctx.ProductSlug = "skycap"
+
+	result, _ := app.tryDispatchCommand("/session resume")
+	if result.Err == nil {
+		t.Fatal("expected error when no sessions exist")
+	}
+}
+
+func TestSessionCheckpointWithoutSession(t *testing.T) {
+	app := newTestApp(t)
+	app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.ctx.ProductSlug = "skycap"
+
+	result, _ := app.tryDispatchCommand("/session checkpoint")
+	if result.Err == nil {
+		t.Fatal("expected error when no active session")
+	}
+}
+

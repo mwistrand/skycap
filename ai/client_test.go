@@ -1,0 +1,132 @@
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestCompleteSuccess(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Verify headers.
+		if r.Header.Get("x-api-key") != "test-key" {
+			t.Errorf("api key = %q, want %q", r.Header.Get("x-api-key"), "test-key")
+		}
+		if r.Header.Get("anthropic-version") != AnthropicVersion {
+			t.Errorf("version = %q, want %q", r.Header.Get("anthropic-version"), AnthropicVersion)
+		}
+
+		resp := map[string]any{
+			"content": []map[string]any{
+				{"type": "text", "text": "Hello from Claude"},
+			},
+		}
+		json.NewEncoder(w).Encode(resp)
+	}))
+	defer server.Close()
+
+	client := NewClient("test-key", "test-model")
+	client.baseURL = server.URL
+
+	text, err := client.Complete(context.Background(), CompletionRequest{
+		MaxTokens: 100,
+		Messages:  []Message{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if text != "Hello from Claude" {
+		t.Errorf("text = %q, want %q", text, "Hello from Claude")
+	}
+}
+
+func TestCompleteUnauthorized(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(401)
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": map[string]any{
+				"type":    "authentication_error",
+				"message": "invalid x-api-key",
+			},
+		})
+	}))
+	defer server.Close()
+
+	client := NewClient("bad-key", "")
+	client.baseURL = server.URL
+
+	_, err := client.Complete(context.Background(), CompletionRequest{
+		MaxTokens: 100,
+		Messages:  []Message{{Role: "user", Content: "hi"}},
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	apiErr, ok := err.(*APIError)
+	if !ok {
+		t.Fatalf("expected *APIError, got %T", err)
+	}
+	if apiErr.StatusCode != 401 {
+		t.Errorf("StatusCode = %d, want 401", apiErr.StatusCode)
+	}
+}
+
+func TestCompleteRateLimited(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(429)
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": map[string]any{
+				"type":    "rate_limit_error",
+				"message": "too many requests",
+			},
+		})
+	}))
+	defer server.Close()
+
+	client := NewClient("test-key", "")
+	client.baseURL = server.URL
+
+	_, err := client.Complete(context.Background(), CompletionRequest{
+		MaxTokens: 100,
+		Messages:  []Message{{Role: "user", Content: "hi"}},
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	apiErr, ok := err.(*APIError)
+	if !ok {
+		t.Fatalf("expected *APIError, got %T", err)
+	}
+	if apiErr.StatusCode != 429 {
+		t.Errorf("StatusCode = %d, want 429", apiErr.StatusCode)
+	}
+	if !apiErr.IsRetryable() {
+		t.Error("429 should be retryable")
+	}
+}
+
+func TestValidate(t *testing.T) {
+	called := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		resp := map[string]any{
+			"content": []map[string]any{
+				{"type": "text", "text": "pong"},
+			},
+		}
+		json.NewEncoder(w).Encode(resp)
+	}))
+	defer server.Close()
+
+	client := NewClient("test-key", "")
+	client.baseURL = server.URL
+
+	if err := client.Validate(context.Background()); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if !called {
+		t.Error("expected server to be called")
+	}
+}

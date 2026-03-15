@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mwistrand/skycap/ai"
 	"github.com/mwistrand/skycap/config"
 	"github.com/mwistrand/skycap/db"
 )
@@ -47,7 +48,7 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 	case "status":
 		return a.handleStatusCmd(ctx)
 	case "session":
-		return stubResult("Session commands coming in Phase 3.")
+		return a.handleSessionCmd(ctx, args)
 	case "generate":
 		return stubResult("Generate commands coming in Phase 4.")
 	case "export":
@@ -111,7 +112,7 @@ func (a *App) handleProductCmd(ctx context.Context, args []string) *CommandResul
 		}
 
 	case "new":
-		return stubResult("Product creation will start intake (coming in Phase 3).")
+		return a.handleProductNew(ctx, args)
 
 	case "info":
 		if a.ctx == nil || a.ctx.ProductSlug == "" {
@@ -191,7 +192,7 @@ func (a *App) handleFeatureCmd(ctx context.Context, args []string) *CommandResul
 		}
 
 	case "new":
-		return stubResult("Feature creation will start intake (coming in Phase 3).")
+		return a.handleFeatureNew(ctx, args, p)
 
 	case "info":
 		if a.ctx.FeatureSlug == "" {
@@ -320,6 +321,220 @@ func (a *App) handleInitCmd(ctx context.Context, args []string) *CommandResult {
 	}
 
 	return sysMsg(fmt.Sprintf("Created .skycaprc in %s, linked to product %s.", cwd, p.Name))
+}
+
+// handleProductNew creates a product and starts intake.
+func (a *App) handleProductNew(ctx context.Context, args []string) *CommandResult {
+	if len(args) < 2 {
+		return &CommandResult{Err: fmt.Errorf("usage: /product new <name>")}
+	}
+
+	name := strings.Join(args[1:], " ")
+
+	slug := toSlugSimple(name)
+	p, err := a.store.CreateProduct(ctx, slug, name, "")
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("create product: %w", err)}
+	}
+
+	// Start intake session.
+	a.session = ai.NewIntakeSession(p, nil)
+	dbSess, _ := a.store.CreateSession(ctx, p.ID, nil, "intake")
+	a.dbSession = dbSess
+
+	return &CommandResult{
+		ChatMessages: []ChatMessage{
+			{Role: RoleSystem, Content: fmt.Sprintf("Created product: %s. Starting intake conversation.", p.Name)},
+		},
+		SetProduct: &p.Slug,
+	}
+}
+
+// handleFeatureNew creates a feature and starts intake.
+func (a *App) handleFeatureNew(ctx context.Context, args []string, p *db.Product) *CommandResult {
+	if len(args) < 2 {
+		return &CommandResult{Err: fmt.Errorf("usage: /feature new <name>")}
+	}
+
+	name := strings.Join(args[1:], " ")
+	slug := toSlugSimple(name)
+
+	f, err := a.store.CreateFeature(ctx, p.ID, slug, name, "")
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("create feature: %w", err)}
+	}
+
+	// Start feature intake session.
+	a.session = ai.NewIntakeSession(p, f)
+	fid := f.ID
+	dbSess, _ := a.store.CreateSession(ctx, p.ID, &fid, "intake")
+	a.dbSession = dbSess
+
+	return &CommandResult{
+		ChatMessages: []ChatMessage{
+			{Role: RoleSystem, Content: fmt.Sprintf("Created feature: %s. Starting intake conversation.", f.Name)},
+		},
+		SetFeature: &f.Slug,
+	}
+}
+
+// handleSessionCmd dispatches /session subcommands.
+func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResult {
+	if a.ctx == nil || a.ctx.ProductSlug == "" {
+		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
+	}
+
+	if len(args) == 0 {
+		return &CommandResult{Err: fmt.Errorf("usage: /session <start|checkpoint|resume|history|reset>")}
+	}
+
+	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
+	if err != nil || p == nil {
+		return &CommandResult{Err: fmt.Errorf("product %q not found", a.ctx.ProductSlug)}
+	}
+
+	switch args[0] {
+	case "start":
+		var f *db.Feature
+		var featureID *string
+		if a.ctx.FeatureSlug != "" {
+			f, _ = a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
+			if f != nil {
+				featureID = &f.ID
+			}
+		}
+
+		a.session = ai.NewIntakeSession(p, f)
+		dbSess, err := a.store.CreateSession(ctx, p.ID, featureID, "intake")
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("create session: %w", err)}
+		}
+		a.dbSession = dbSess
+		a.ctx.SessionID = dbSess.ID
+		config.SaveContext(a.ctx)
+
+		return sysMsg("Session started. Tell me about what you're building.")
+
+	case "checkpoint":
+		if a.session == nil {
+			return &CommandResult{Err: fmt.Errorf("no active session — run /session start")}
+		}
+		if a.dbSession == nil {
+			return &CommandResult{Err: fmt.Errorf("no active DB session")}
+		}
+
+		note := ""
+		if len(args) > 1 {
+			note = strings.Join(args[1:], " ")
+		}
+
+		data, err := a.session.MarshalMessages()
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("marshal messages: %w", err)}
+		}
+
+		cp, err := a.store.SaveCheckpoint(ctx, a.dbSession.ID, note, data)
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("save checkpoint: %w", err)}
+		}
+
+		msg := fmt.Sprintf("Checkpoint saved (%d messages)", len(a.session.Messages))
+		if cp.Note.Valid {
+			msg += fmt.Sprintf(": %s", cp.Note.String)
+		}
+		return sysMsg(msg)
+
+	case "resume":
+		if a.dbSession == nil {
+			// Try to find the most recent session.
+			sessions, _ := a.store.ListSessions(ctx, p.ID, nil)
+			if len(sessions) == 0 {
+				return &CommandResult{Err: fmt.Errorf("no sessions found — run /session start")}
+			}
+			a.dbSession = &sessions[0]
+		}
+
+		cp, err := a.store.GetLatestCheckpoint(ctx, a.dbSession.ID)
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("get checkpoint: %w", err)}
+		}
+		if cp == nil {
+			return &CommandResult{Err: fmt.Errorf("no checkpoints found for this session")}
+		}
+
+		msgs, err := ai.UnmarshalMessages(cp.Messages)
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("unmarshal messages: %w", err)}
+		}
+
+		var f *db.Feature
+		if a.ctx.FeatureSlug != "" {
+			f, _ = a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
+		}
+
+		prompt := ai.BuildIntakeSystemPrompt(p, f)
+		var tools []ai.ToolDefinition
+		if f != nil {
+			tools = ai.FeatureIntakeTools()
+		} else {
+			tools = ai.ProductIntakeTools()
+		}
+
+		a.session = ai.RestoreSession(prompt, tools, msgs)
+
+		// Replay messages into chat.
+		for _, m := range msgs {
+			role := RoleUser
+			if m.Role == "assistant" {
+				role = RoleAI
+			}
+			a.chatView.AddMessage(ChatMessage{Role: role, Content: m.Content})
+		}
+
+		label := ""
+		if cp.Note.Valid {
+			label = fmt.Sprintf(" (%s)", cp.Note.String)
+		}
+		return sysMsg(fmt.Sprintf("Resumed from checkpoint%s with %d messages.", label, len(msgs)))
+
+	case "history":
+		if a.dbSession == nil {
+			return &CommandResult{Err: fmt.Errorf("no active session")}
+		}
+		cp, err := a.store.GetLatestCheckpoint(ctx, a.dbSession.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if cp == nil {
+			return sysMsg("No checkpoints saved yet. Run /session checkpoint to save one.")
+		}
+		msg := fmt.Sprintf("Latest checkpoint: %s", cp.CreatedAt.Format("2006-01-02 15:04"))
+		if cp.Note.Valid {
+			msg += fmt.Sprintf(": %s", cp.Note.String)
+		}
+		return sysMsg(msg)
+
+	case "reset":
+		a.session = nil
+		a.dbSession = nil
+		a.streamBuf.Reset()
+		return sysMsg("Session reset. Run /session start to begin a new conversation.")
+
+	default:
+		return &CommandResult{Err: fmt.Errorf("unknown subcommand: /session %s", args[0])}
+	}
+}
+
+func toSlugSimple(name string) string {
+	s := strings.ToLower(name)
+	s = strings.ReplaceAll(s, " ", "-")
+	var result strings.Builder
+	for _, c := range s {
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
+			result.WriteRune(c)
+		}
+	}
+	return strings.Trim(result.String(), "-")
 }
 
 // handleHelpCmd shows help text.

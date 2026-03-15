@@ -54,6 +54,16 @@ func (c *ChatView) AddMessage(msg ChatMessage) {
 	c.viewport.GotoBottom()
 }
 
+// updateLastMessage replaces the content of the last message (for streaming updates).
+func (c *ChatView) updateLastMessage(content string) {
+	if len(c.messages) == 0 {
+		return
+	}
+	c.messages[len(c.messages)-1].Content = content
+	c.rerender()
+	c.viewport.GotoBottom()
+}
+
 // Update delegates to the viewport for scrolling.
 func (c *ChatView) Update(msg tea.Msg) (*ChatView, tea.Cmd) {
 	var cmd tea.Cmd
@@ -82,11 +92,9 @@ func (c *ChatView) rerender() {
 func (c *ChatView) renderMessage(msg ChatMessage, maxWidth int) string {
 	switch msg.Role {
 	case RoleUser:
-		badge := StyleUserBadge.Render("me")
+		badge := StyleProductName.Bold(true).Render("me")
 		if c.inFeatureMode {
 			badge = StyleFeatureName.Bold(true).Render("me")
-		} else {
-			badge = StyleProductName.Bold(true).Render("me")
 		}
 		return fmt.Sprintf("  %s  %s", badge, lipglossWrap(msg.Content, maxWidth))
 

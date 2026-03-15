@@ -1,0 +1,92 @@
+package tui
+
+import (
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/mwistrand/skycap/ai"
+)
+
+func TestWaitForStreamChunkText(t *testing.T) {
+	ch := make(chan ai.StreamChunk, 1)
+	ch <- ai.StreamChunk{Type: "content_block_delta", Delta: "hello"}
+
+	cmd := waitForStreamChunk(ch)
+	msg := cmd().(StreamTokenMsg)
+	if msg.Token != "hello" {
+		t.Errorf("Token = %q, want %q", msg.Token, "hello")
+	}
+	if msg.Done {
+		t.Error("expected Done = false")
+	}
+}
+
+func TestWaitForStreamChunkToolUse(t *testing.T) {
+	ch := make(chan ai.StreamChunk, 1)
+	ch <- ai.StreamChunk{Type: "tool_use", ToolName: "update_intake", ToolInput: `{"key":"val"}`}
+
+	cmd := waitForStreamChunk(ch)
+	msg := cmd().(ToolUseMsg)
+	if msg.ToolName != "update_intake" {
+		t.Errorf("ToolName = %q, want %q", msg.ToolName, "update_intake")
+	}
+}
+
+func TestWaitForStreamChunkStop(t *testing.T) {
+	ch := make(chan ai.StreamChunk, 1)
+	ch <- ai.StreamChunk{Type: "message_stop"}
+
+	cmd := waitForStreamChunk(ch)
+	msg := cmd().(StreamTokenMsg)
+	if !msg.Done {
+		t.Error("expected Done = true for message_stop")
+	}
+}
+
+func TestWaitForStreamChunkError(t *testing.T) {
+	ch := make(chan ai.StreamChunk, 1)
+	ch <- ai.StreamChunk{Type: "error", Error: "overloaded"}
+
+	cmd := waitForStreamChunk(ch)
+	msg := cmd().(StreamTokenMsg)
+	if msg.Err == nil {
+		t.Fatal("expected error")
+	}
+	if msg.Err.Error() != "overloaded" {
+		t.Errorf("error = %q, want %q", msg.Err.Error(), "overloaded")
+	}
+}
+
+func TestWaitForStreamChunkClosed(t *testing.T) {
+	ch := make(chan ai.StreamChunk)
+	close(ch)
+
+	cmd := waitForStreamChunk(ch)
+	msg := cmd().(StreamTokenMsg)
+	if !msg.Done {
+		t.Error("expected Done = true for closed channel")
+	}
+}
+
+func TestWaitForStreamChunkUsage(t *testing.T) {
+	ch := make(chan ai.StreamChunk, 1)
+	ch <- ai.StreamChunk{Type: "usage", OutputTokens: 42}
+
+	cmd := waitForStreamChunk(ch)
+	msg := cmd()
+
+	// Usage should produce a StreamTokenMsg with no token and not done.
+	stm, ok := msg.(StreamTokenMsg)
+	if !ok {
+		t.Fatalf("expected StreamTokenMsg, got %T", msg)
+	}
+	if stm.Token != "" || stm.Done || stm.Err != nil {
+		t.Error("usage chunk should produce empty StreamTokenMsg")
+	}
+}
+
+// Verify the message types implement tea.Msg.
+var (
+	_ tea.Msg = StreamTokenMsg{}
+	_ tea.Msg = ToolUseMsg{}
+)

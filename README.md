@@ -39,10 +39,27 @@ skycap version
 | `/init {product name}` | Create `.skycaprc` |
 | `/product <new\|open\|list\|info>` | Manage products |
 | `/feature <new\|open\|list\|info>` | Manage features within a product |
+| `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
 | `/status` | Show current product/feature context |
+| `/generate <prd\|spec\|...>` | Generate artifacts (planned) |
+| `/export <jira\|markdown>` | Export artifacts (planned) |
 | `/clear` | Clear the chat view |
 | `/help` | List available commands |
 | `/exit` | Exit the terminal UI |
+
+### AI-guided intake
+
+Free-form text in the TUI is sent to the Anthropic Messages API for an AI-guided intake conversation. The AI asks structured questions to fill in these fields for each product:
+
+- **Problem statement** - what problem does this solve
+- **Target user** - who exactly is the user
+- **Core jobs** - what the user needs to accomplish
+- **Out of scope** - what this product will not do
+- **Success metrics** - how to measure success at 3 months
+
+For features, the AI also gathers a **motivating scenario** and **acceptance criteria**.
+
+Create a product or feature with `/product new` or `/feature new` to start an intake session automatically. You can also manage sessions with `/session start`, `/session checkpoint`, and `/session resume`.
 
 ## Configuration
 
