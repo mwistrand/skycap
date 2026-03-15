@@ -27,15 +27,16 @@ type App struct {
 	hintBar    HintBar
 
 	// AI state.
-	aiClient     ai.Provider
-	session      *ai.ConversationSession
-	dbSession    *db.Session            // current DB session record
-	streaming    bool                   // true while streaming an AI response
-	streamBuf    *strings.Builder       // accumulates the current AI response
-	streamCh     <-chan ai.StreamChunk  // active stream channel
-	streamCtx    context.Context        // cancellable context for in-flight streams
-	streamCancel context.CancelFunc     // cancels streamCtx
-	generation   *GenerationMeta        // non-nil when streaming a generation (not conversation)
+	aiClient       ai.Provider
+	session        *ai.ConversationSession
+	dbSession      *db.Session            // current DB session record
+	streaming      bool                   // true while streaming an AI response
+	streamBuf      *strings.Builder       // accumulates the current AI response
+	streamCh       <-chan ai.StreamChunk  // active stream channel
+	streamCtx      context.Context        // cancellable context for in-flight streams
+	streamCancel   context.CancelFunc     // cancels streamCtx
+	streamToolUsed bool                   // true if a tool was invoked during the current stream
+	generation     *GenerationMeta        // non-nil when streaming a generation (not conversation)
 
 	width  int
 	height int
@@ -268,6 +269,16 @@ func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 		a.streaming = false
 		content := a.streamBuf.String()
 
+		if content == "" {
+			// No text content — likely a tool-only response.
+			// Replace the "..." placeholder so the user doesn't think the app is stuck.
+			if a.streamToolUsed {
+				a.chatView.replaceLastAIMessage("Noted, captured in the intake fields.")
+			} else {
+				a.chatView.replaceLastAIMessage("…")
+			}
+		}
+
 		if a.generation != nil {
 			// Artifact generation completed — write file and record.
 			a.completeGeneration(content)
@@ -276,8 +287,12 @@ func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 			a.session.AddAssistant(content)
 		}
 
+		// Auto-checkpoint after every completed AI response.
+		a.autoCheckpoint()
+
 		a.streamBuf.Reset()
 		a.streamCh = nil
+		a.streamToolUsed = false
 		return a, nil
 	}
 
@@ -290,8 +305,18 @@ func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 
 // handleToolUse processes a tool call from the AI during streaming.
 func (a App) handleToolUse(msg ToolUseMsg) (tea.Model, tea.Cmd) {
+	a.streamToolUsed = true
 	if msg.ToolName == "update_intake" {
-		a.processIntakeToolUse(msg.ToolInput)
+		if a.processIntakeToolUse(msg.ToolInput) {
+			cmd := "/generate prd"
+			if a.ctx != nil && a.ctx.FeatureSlug != "" {
+				cmd = "/generate spec"
+			}
+			a.chatView.AddMessage(ChatMessage{
+				Role:    RoleSystem,
+				Content: fmt.Sprintf("✓ All intake fields resolved. Run %s when you're ready, or keep going if there's more to explore.", cmd),
+			})
+		}
 	}
 	// Continue reading from the stream.
 	if a.streamCh != nil {
@@ -341,64 +366,72 @@ func (a *App) completeGeneration(content string) {
 }
 
 // processIntakeToolUse merges tool output into the intake data and persists it.
-func (a *App) processIntakeToolUse(toolInput string) {
+// It returns true if intake is now complete (all required fields resolved).
+func (a *App) processIntakeToolUse(toolInput string) bool {
 	ctx := context.Background()
 
 	if a.ctx == nil || a.ctx.ProductSlug == "" {
 		a.intakeWarn("no active product")
-		return
+		return false
 	}
 
 	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
 	if err != nil {
 		a.intakeWarn(fmt.Sprintf("load product: %v", err))
-		return
+		return false
 	}
 	if p == nil {
 		a.intakeWarn(fmt.Sprintf("product %q not found", a.ctx.ProductSlug))
-		return
+		return false
 	}
 
+	// Track whether intake was already complete before this update.
 	var existing ai.IntakeData
 	if len(p.IntakeData) > 0 {
 		if err := json.Unmarshal(p.IntakeData, &existing); err != nil {
 			a.intakeWarn(fmt.Sprintf("parse intake data: %v", err))
-			return
+			return false
 		}
 	}
+	wasComplete := existing.IsProductComplete()
 
 	merged, err := ai.MergeIntakeData(&existing, json.RawMessage(toolInput))
 	if err != nil {
 		a.intakeWarn(fmt.Sprintf("merge intake data: %v", err))
-		return
+		return false
 	}
 
 	data, err := json.Marshal(merged)
 	if err != nil {
 		a.intakeWarn(fmt.Sprintf("marshal intake data: %v", err))
-		return
+		return false
 	}
 
 	if a.ctx.FeatureSlug != "" {
 		f, err := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
 		if err != nil {
 			a.intakeWarn(fmt.Sprintf("load feature: %v", err))
-			return
+			return false
 		}
 		if f == nil {
 			a.intakeWarn(fmt.Sprintf("feature %q not found", a.ctx.FeatureSlug))
-			return
+			return false
 		}
+		wasFeatureComplete := existing.IsFeatureComplete()
 		complete := merged.IsProductComplete() && merged.IsFeatureComplete()
 		if err := a.store.UpdateFeatureIntake(ctx, f.ID, data, complete); err != nil {
 			a.intakeWarn(fmt.Sprintf("save feature intake: %v", err))
+			return false
 		}
-	} else {
-		complete := merged.IsProductComplete()
-		if err := a.store.UpdateProductIntake(ctx, a.ctx.ProductSlug, data, complete); err != nil {
-			a.intakeWarn(fmt.Sprintf("save product intake: %v", err))
-		}
+		return complete && !wasFeatureComplete
 	}
+
+	complete := merged.IsProductComplete()
+	if err := a.store.UpdateProductIntake(ctx, a.ctx.ProductSlug, data, complete); err != nil {
+		a.intakeWarn(fmt.Sprintf("save product intake: %v", err))
+		return false
+	}
+	return complete && !wasComplete
 }
 
 // intakeWarn adds a warning message to the chat for intake processing failures.
@@ -407,6 +440,23 @@ func (a *App) intakeWarn(msg string) {
 		Role:    RoleSystem,
 		Content: fmt.Sprintf("⚠ intake update: %s", msg),
 	})
+}
+
+// autoCheckpoint saves the current conversation state if a session is active.
+// Called automatically after each completed AI response to prevent data loss.
+func (a *App) autoCheckpoint() {
+	if a.session == nil || a.dbSession == nil {
+		return
+	}
+
+	data, err := a.session.MarshalMessages()
+	if err != nil {
+		return
+	}
+
+	if _, err := a.store.SaveCheckpoint(context.Background(), a.dbSession.ID, "auto", data); err != nil {
+		a.intakeWarn(fmt.Sprintf("auto-checkpoint: %v", err))
+	}
 }
 
 // ensureSession creates a conversation session if none exists.

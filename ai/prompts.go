@@ -50,8 +50,8 @@ When you have enough information to resolve a field, call the update_intake tool
 the resolved content. You may call it multiple times as the conversation progresses.
 The user does not see these tool calls — they are internal bookkeeping.
 
-When all fields are resolved, tell the user: "I think we have enough to work with.
-Run /generate prd when you're ready, or keep going if there's more to explore."`
+Do NOT announce readiness yourself. The system will notify the user when all fields
+are resolved and generation is available.`
 
 // FeatureIntakeRules are appended during feature intake.
 const FeatureIntakeRules = `
@@ -65,8 +65,9 @@ Focus on:
 5. DEPENDENCIES — Does this feature depend on anything that doesn't exist yet?
 
 When you have enough information, call the update_intake tool.
-When all fields are resolved, tell the user: "I think we have enough to work with.
-Run /generate spec when you're ready."`
+
+Do NOT announce readiness yourself. The system will notify the user when all fields
+are resolved and generation is available.`
 
 // BuildSystemPrompt assembles the system prompt with product/feature context.
 func BuildSystemPrompt(product *db.Product, feature *db.Feature) string {

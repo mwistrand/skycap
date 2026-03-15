@@ -1,7 +1,7 @@
 product = "skycap"
 
 [output]
-  docs = "./docs/skycap"
-  stories = "./docs/skycap/stories"
+  docs = "./private_/skycap"
+  stories = "./private_/skycap/stories"
 
 [integrations]

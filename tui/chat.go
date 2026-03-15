@@ -32,13 +32,20 @@ func NewChatView(width, height int) ChatView {
 	}
 }
 
-// SetSize updates the viewport dimensions.
+// SetSize updates the viewport dimensions, preserving the scroll position.
+// If the viewport was pinned to the bottom (the common case during active
+// conversation), it stays pinned after the resize so the chat doesn't
+// visually bounce when the prompt grows or shrinks.
 func (c *ChatView) SetSize(width, height int) {
+	atBottom := c.viewport.AtBottom()
 	c.width = width
 	c.height = height
 	c.viewport.Width = width
 	c.viewport.Height = height
 	c.rerender()
+	if atBottom {
+		c.viewport.GotoBottom()
+	}
 }
 
 // SetFeatureMode controls the user badge color. The change takes effect on the
@@ -65,6 +72,20 @@ func (c *ChatView) updateLastMessage(content string) {
 	c.messages[len(c.messages)-1].Content = content
 	c.rerender()
 	c.viewport.GotoBottom()
+}
+
+// replaceLastAIMessage finds the most recent AI message and replaces its content.
+// This is used to update the "..." placeholder when the AI produces no text
+// (e.g., tool-only responses), even if system messages were added after it.
+func (c *ChatView) replaceLastAIMessage(content string) {
+	for i := len(c.messages) - 1; i >= 0; i-- {
+		if c.messages[i].Role == RoleAI {
+			c.messages[i].Content = content
+			c.rerender()
+			c.viewport.GotoBottom()
+			return
+		}
+	}
 }
 
 // Update delegates to the viewport for scrolling.
