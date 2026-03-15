@@ -5,6 +5,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // PromptInput is the text input at the bottom of the TUI.
@@ -21,6 +22,11 @@ func NewPromptInput() PromptInput {
 	ti.Focus()
 	ti.CharLimit = 4096
 	ti.Width = 80
+
+	bgStyle := lipgloss.NewStyle().Background(ColorBgMain)
+	ti.TextStyle = bgStyle.Foreground(ColorTextPrim)
+	ti.PlaceholderStyle = bgStyle.Foreground(ColorTextMuted)
+	ti.Cursor.Style = bgStyle
 
 	return PromptInput{input: ti}
 }
@@ -100,6 +106,6 @@ func (p *PromptInput) updatePrompt() {
 }
 
 var (
-	StyleProductAccentText = StyleProductName.Copy()
-	StyleFeatureAccentText = StyleFeatureName.Copy()
+	StyleProductAccentText = StyleProductName
+	StyleFeatureAccentText = StyleFeatureName
 )

@@ -80,9 +80,11 @@ func NewApp(
 	}
 }
 
-// Init returns the initial command (just focus the prompt).
+// Init returns no command; the screen clear happens on the first
+// WindowSizeMsg so that we already have dimensions and can paint
+// a full frame immediately after the clear.
 func (a App) Init() tea.Cmd {
-	return textinputBlink()
+	return nil
 }
 
 // Update handles all messages.
@@ -95,7 +97,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.height = msg.Height
 		a.layout()
 		a.ready = true
-		return a, nil
+		return a, tea.ClearScreen
 
 	case tea.KeyMsg:
 		switch msg.Type {
@@ -129,29 +131,51 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // View renders the full TUI layout.
 func (a App) View() string {
-	if !a.ready {
-		return "Loading..."
+	w := a.width
+	h := a.height
+	bg := ColorBgMain
+
+	// bgRow pads content to full width with the background color.
+	bgRow := func(content string) string {
+		return lipgloss.Place(w, 1, lipgloss.Left, lipgloss.Top, content,
+			lipgloss.WithWhitespaceBackground(bg))
 	}
 
-	titleBar := StyleTitleBar.Width(a.width).Render("skycap")
-	contextBar := a.contextBar.View()
-	separator := lipgloss.NewStyle().
-		Width(a.width).
-		Foreground(ColorBorder).
-		Render(repeat("─", a.width))
-	chat := a.chatView.View()
-	prompt := a.prompt.View()
-	hintBar := a.hintBar.View()
+	emptyRow := bgRow("")
 
-	return lipgloss.JoinVertical(lipgloss.Left,
-		titleBar,
-		contextBar,
-		separator,
-		chat,
-		separator,
-		prompt,
-		hintBar,
-	)
+	if !a.ready {
+		rows := make([]string, h)
+		for i := range rows {
+			rows[i] = emptyRow
+		}
+		return strings.Join(rows, "\n")
+	}
+
+	var rows []string
+
+	addLines := func(content string) {
+		for _, line := range strings.Split(strings.TrimRight(content, "\n"), "\n") {
+			rows = append(rows, bgRow(line))
+		}
+	}
+
+	sep := lipgloss.NewStyle().Foreground(ColorBorder).Background(bg).
+		Width(w).Render(strings.Repeat("─", w))
+
+	addLines(lipgloss.NewStyle().Background(ColorBgMain).Render("  ") + renderLogo())
+	addLines(a.contextBar.View())
+	addLines(sep)
+	addLines(a.chatView.View())
+	addLines(sep)
+	addLines(" " + a.prompt.View())
+	addLines(a.hintBar.View())
+
+	for len(rows) < h {
+		rows = append(rows, emptyRow)
+	}
+	rows = rows[:h]
+
+	return strings.Join(rows, "\n")
 }
 
 // handleSubmit processes user input from the prompt.
@@ -337,7 +361,8 @@ func (a *App) ensureSession() {
 }
 
 func (a *App) layout() {
-	const chromeHeight = 6 // title + context + 2 separators + prompt + hints
+	// title(1) + context(1) + headerSep(1) + promptSep(1) + prompt(1) + hints(1) = 6
+	const chromeHeight = 6
 	chatHeight := a.height - chromeHeight
 	if chatHeight < 1 {
 		chatHeight = 1
@@ -345,21 +370,20 @@ func (a *App) layout() {
 
 	a.contextBar.SetWidth(a.width)
 	a.chatView.SetSize(a.width, chatHeight)
-	a.prompt.SetWidth(a.width)
+	a.prompt.SetWidth(a.width - 2) // -2 for left padding in View
 	a.hintBar.SetWidth(a.width)
 }
 
-func repeat(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = s[0]
-	}
-	return string(b)
+// renderLogo returns a stylized ASCII logo for the title bar.
+func renderLogo() string {
+	bright := lipgloss.NewStyle().
+		Bold(true).
+		Foreground(ColorLogoLight).
+		Background(ColorBgMain)
+	dim := lipgloss.NewStyle().
+		Foreground(ColorLogoDim).
+		Background(ColorBgMain)
+
+	return dim.Render("◆ ") + bright.Render("skycap") + dim.Render(" ──")
 }
 
-func textinputBlink() tea.Cmd {
-	return nil
-}

@@ -32,6 +32,11 @@ func (h *HintBar) View() string {
 		hints = []string{"/product", "/feature", "/generate", "/session", "/status", "/help"}
 	}
 
-	content := "  " + strings.Join(hints, "  ")
+	var styled []string
+	for _, hint := range hints {
+		styled = append(styled, StyleHintKey.Render(hint))
+	}
+
+	content := "  " + strings.Join(styled, StyleHintSep.Render("  ·  "))
 	return StyleHintBar.Width(h.width).Render(content)
 }

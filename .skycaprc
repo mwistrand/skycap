@@ -1,0 +1,7 @@
+product = "skycap"
+
+[output]
+  docs = "./docs/skycap"
+  stories = "./docs/skycap/stories"
+
+[integrations]

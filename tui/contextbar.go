@@ -56,7 +56,7 @@ func (c *ContextBar) InFeatureMode() bool {
 func (c *ContextBar) View() string {
 	if c.productName == "" {
 		return StyleContextBarBg.Width(c.width).Render(
-			StyleDimText.Render("  No product active — run /product open <name> or /init"),
+			StyleSecondaryText.Render("  No product active. Run /product open <name> or /init"),
 		)
 	}
 
@@ -77,9 +77,10 @@ func (c *ContextBar) View() string {
 		stats = StyleDimText.Render(fmt.Sprintf("  %s artifacts", c.artifactStats))
 	}
 
-	left := badge + "  " + breadcrumb + stats
+	gap := lipgloss.NewStyle().Background(ColorBgMain).Render("  ")
+	left := badge + gap + breadcrumb + stats
 
 	return StyleContextBarBg.Width(c.width).Render(
-		lipgloss.NewStyle().Padding(0, 1).Render(left),
+		lipgloss.NewStyle().Padding(0, 1).Background(ColorBgMain).Render(left),
 	)
 }

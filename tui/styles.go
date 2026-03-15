@@ -3,42 +3,50 @@ package tui
 import "github.com/charmbracelet/lipgloss"
 
 // Color palette — terminal-safe hex values.
+// ColorBgMain is the single background color used across the entire TUI.
 var (
-	ColorBg        = lipgloss.Color("#0c0c10")
-	ColorBgPanel   = lipgloss.Color("#111116")
-	ColorBgSubtle  = lipgloss.Color("#0f0f14")
-	ColorBorder    = lipgloss.Color("#1e1e28")
-	ColorTextPrim  = lipgloss.Color("#e8e6f0")
-	ColorTextSec   = lipgloss.Color("#9d9baa")
-	ColorTextMuted = lipgloss.Color("#4a4a62")
+	ColorBgMain    = lipgloss.Color("#1c2030")
+	ColorBorder    = lipgloss.Color("#2e3348")
+	ColorBorderDim = lipgloss.Color("#252a3a")
+	ColorTextPrim  = lipgloss.Color("#e2e4e9")
+	ColorTextSec   = lipgloss.Color("#a0a4b4")
+	ColorTextMuted = lipgloss.Color("#585e72")
 
 	// Product (purple)
 	ColorProductBadgeBg = lipgloss.Color("#2a1f4a")
-	ColorProductAccent  = lipgloss.Color("#a78bfa")
+	ColorProductAccent  = lipgloss.Color("#b49bff")
 	ColorProductDim     = lipgloss.Color("#7c3aed")
 
 	// Feature (teal)
 	ColorFeatureBadgeBg = lipgloss.Color("#0f2d2d")
-	ColorFeatureAccent  = lipgloss.Color("#2dd4bf")
+	ColorFeatureAccent  = lipgloss.Color("#3fe8d0")
 	ColorFeatureDim     = lipgloss.Color("#0d9488")
 
 	// Amber for sessions/checkpoints
-	ColorSessionAccent = lipgloss.Color("#f59e0b")
+	ColorSessionAccent = lipgloss.Color("#f5ad1b")
 
 	// Coral for generated artifacts
-	ColorArtifactAccent = lipgloss.Color("#f97316")
+	ColorArtifactAccent = lipgloss.Color("#ff8533")
 
 	// Error
-	ColorError = lipgloss.Color("#ef4444")
+	ColorError = lipgloss.Color("#f87171")
+
+	// Logo gradient (purple tones)
+	ColorLogoLight = lipgloss.Color("#c4b5fd")
+	ColorLogoDim   = lipgloss.Color("#7c3aed")
 )
 
-// Reusable styles.
+// Reusable styles — all use ColorBgMain as background.
 var (
 	StyleTitleBar = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(ColorTextPrim).
-			Background(ColorBgPanel).
+			Foreground(ColorLogoLight).
+			Background(ColorBgMain).
 			Padding(0, 1)
+
+	StyleTitleAccent = lipgloss.NewStyle().
+				Foreground(ColorLogoDim).
+				Background(ColorBgMain)
 
 	StyleProductBadge = lipgloss.NewStyle().
 				Bold(true).
@@ -53,50 +61,70 @@ var (
 				Padding(0, 1)
 
 	StyleContextBarBg = lipgloss.NewStyle().
-				Background(ColorBgPanel)
+				Background(ColorBgMain)
 
 	StyleProductName = lipgloss.NewStyle().
-				Foreground(ColorProductAccent)
+				Foreground(ColorProductAccent).
+				Background(ColorBgMain)
 
 	StyleFeatureName = lipgloss.NewStyle().
-				Foreground(ColorFeatureAccent)
+				Foreground(ColorFeatureAccent).
+				Background(ColorBgMain)
 
 	StyleDimText = lipgloss.NewStyle().
-			Foreground(ColorTextMuted)
+			Foreground(ColorTextMuted).
+			Background(ColorBgMain)
 
 	StyleSecondaryText = lipgloss.NewStyle().
-				Foreground(ColorTextSec)
+				Foreground(ColorTextSec).
+				Background(ColorBgMain)
 
 	StyleUserBadge = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(ColorTextPrim)
+			Foreground(ColorTextPrim).
+			Background(ColorBgMain)
 
 	StyleAIBorder = lipgloss.NewStyle().
 			BorderLeft(true).
 			BorderStyle(lipgloss.NormalBorder()).
-			BorderForeground(ColorBorder).
+			BorderForeground(ColorProductAccent).
+			BorderBackground(ColorBgMain).
 			PaddingLeft(1).
-			Foreground(ColorTextSec)
+			Foreground(ColorTextSec).
+			Background(ColorBgMain)
 
 	StyleCommandMsg = lipgloss.NewStyle().
-			Foreground(ColorTextMuted)
+			Foreground(ColorTextSec).
+			Background(ColorBgMain)
 
 	StyleArtifactBox = lipgloss.NewStyle().
 				BorderLeft(true).
 				BorderStyle(lipgloss.ThickBorder()).
 				BorderForeground(ColorArtifactAccent).
+				BorderBackground(ColorBgMain).
 				PaddingLeft(1).
-				Foreground(ColorTextPrim)
+				Foreground(ColorTextPrim).
+				Background(ColorBgMain)
 
 	StyleSystemMsg = lipgloss.NewStyle().
 			Italic(true).
-			Foreground(ColorTextMuted)
+			Foreground(ColorTextSec).
+			Background(ColorBgMain)
 
 	StyleErrorMsg = lipgloss.NewStyle().
-			Foreground(ColorError)
+			Foreground(ColorError).
+			Bold(true).
+			Background(ColorBgMain)
 
 	StyleHintBar = lipgloss.NewStyle().
 			Foreground(ColorTextMuted).
-			Background(ColorBgPanel).
-			Padding(0, 1)
+			Background(ColorBgMain)
+
+	StyleHintKey = lipgloss.NewStyle().
+			Foreground(ColorTextSec).
+			Background(ColorBgMain)
+
+	StyleHintSep = lipgloss.NewStyle().
+			Foreground(ColorBorderDim).
+			Background(ColorBgMain)
 )

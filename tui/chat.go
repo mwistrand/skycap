@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // ChatView manages the scrollable chat message area.
@@ -22,6 +23,7 @@ type ChatView struct {
 // NewChatView creates an empty chat viewport.
 func NewChatView(width, height int) ChatView {
 	vp := viewport.New(width, height)
+	vp.Style = lipgloss.NewStyle().Background(ColorBgMain)
 	vp.SetContent("")
 	return ChatView{
 		viewport: vp,
