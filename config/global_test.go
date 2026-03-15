@@ -1,0 +1,88 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLoadGlobalDefault(t *testing.T) {
+	dir := t.TempDir()
+
+	cfg, err := loadGlobalFrom(dir)
+	if err != nil {
+		t.Fatalf("loadGlobalFrom: %v", err)
+	}
+
+	if cfg.Defaults.Model != "claude-opus-4-6" {
+		t.Errorf("Model = %q, want %q", cfg.Defaults.Model, "claude-opus-4-6")
+	}
+	if cfg.Defaults.OutputDir != "~/Documents/skycap" {
+		t.Errorf("OutputDir = %q, want %q", cfg.Defaults.OutputDir, "~/Documents/skycap")
+	}
+	if cfg.Anthropic.APIKey != "" {
+		t.Errorf("APIKey = %q, want empty", cfg.Anthropic.APIKey)
+	}
+}
+
+func TestSaveAndLoadGlobal(t *testing.T) {
+	dir := t.TempDir()
+
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Anthropic.APIKey = "sk-ant-test123"
+	cfg.Defaults.Model = "claude-sonnet-4-6"
+	cfg.Defaults.OutputDir = "/custom/path"
+
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	// Verify file exists.
+	if _, err := os.Stat(filepath.Join(dir, "config.toml")); err != nil {
+		t.Fatalf("config file not found: %v", err)
+	}
+
+	// Load it back.
+	loaded, err := loadGlobalFrom(dir)
+	if err != nil {
+		t.Fatalf("loadGlobalFrom: %v", err)
+	}
+
+	if loaded.Anthropic.APIKey != "sk-ant-test123" {
+		t.Errorf("APIKey = %q, want %q", loaded.Anthropic.APIKey, "sk-ant-test123")
+	}
+	if loaded.Defaults.Model != "claude-sonnet-4-6" {
+		t.Errorf("Model = %q, want %q", loaded.Defaults.Model, "claude-sonnet-4-6")
+	}
+	if loaded.Defaults.OutputDir != "/custom/path" {
+		t.Errorf("OutputDir = %q, want %q", loaded.Defaults.OutputDir, "/custom/path")
+	}
+}
+
+func TestResolveAPIKeyEnvVar(t *testing.T) {
+	dir := t.TempDir()
+
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Anthropic.APIKey = "from-file"
+
+	// Env var takes precedence.
+	t.Setenv("SKYCAP_ANTHROPIC_API_KEY", "from-env")
+
+	if got := cfg.ResolveAPIKey(); got != "from-env" {
+		t.Errorf("ResolveAPIKey = %q, want %q", got, "from-env")
+	}
+}
+
+func TestResolveAPIKeyFallsBackToFile(t *testing.T) {
+	dir := t.TempDir()
+
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Anthropic.APIKey = "from-file"
+
+	// Ensure env var is not set.
+	t.Setenv("SKYCAP_ANTHROPIC_API_KEY", "")
+
+	if got := cfg.ResolveAPIKey(); got != "from-file" {
+		t.Errorf("ResolveAPIKey = %q, want %q", got, "from-file")
+	}
+}

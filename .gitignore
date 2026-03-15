@@ -28,6 +28,11 @@ Thumbs.db
 
 # Build
 /dist/
+skycap
+!skycap/
+
+# Database
+*.db
 
 # Private files
 **/private_/

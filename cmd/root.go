@@ -1,0 +1,192 @@
+package cmd
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/mwistrand/skycap/config"
+	"github.com/mwistrand/skycap/db"
+	"github.com/spf13/cobra"
+)
+
+var version = "0.0.1"
+
+// NewRootCmd builds the top-level cobra command for skycap.
+func NewRootCmd() *cobra.Command {
+	root := &cobra.Command{
+		Use:   "skycap",
+		Short: "Terminal-based product management assistant",
+		Long:  "Skycap guides developers from hazy product ideas to actionable artifacts.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			// TODO(phase2): launch TUI
+			fmt.Println("skycap")
+			return nil
+		},
+	}
+
+	root.AddCommand(newVersionCmd())
+	root.AddCommand(newInitCmd())
+
+	return root
+}
+
+func newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print the version",
+		Run: func(cmd *cobra.Command, args []string) {
+			fmt.Printf("skycap v%s\n", version)
+		},
+	}
+}
+
+func newInitCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "init",
+		Short: "Link this directory to a Skycap product",
+		Long:  "Creates a .skycaprc file in the current directory, linking it to a product.",
+		RunE:  runInit,
+	}
+}
+
+func runInit(cmd *cobra.Command, args []string) error {
+	existing, dir, err := config.FindProjectConfig("")
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		return fmt.Errorf("already initialized at %s", dir)
+	}
+
+	dbPath, err := dbPath()
+	if err != nil {
+		return err
+	}
+	database, err := db.Open(dbPath)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+
+	if err := db.Migrate(database); err != nil {
+		return err
+	}
+
+	store := db.NewSQLiteStore(database)
+
+	products, err := store.ListProducts(cmd.Context())
+	if err != nil {
+		return err
+	}
+
+	var slug string
+	if len(products) > 0 {
+		fmt.Println("Existing products:")
+		for i, p := range products {
+			fmt.Printf("  %d. %s (%s)\n", i+1, p.Name, p.Slug)
+		}
+		fmt.Printf("  %d. Create new\n", len(products)+1)
+		fmt.Print("\nChoice: ")
+
+		var choice int
+		if _, err := fmt.Scan(&choice); err != nil {
+			return fmt.Errorf("invalid input: %w", err)
+		}
+
+		if choice >= 1 && choice <= len(products) {
+			slug = products[choice-1].Slug
+		} else if choice == len(products)+1 {
+			slug, err = promptNewProduct(store, cmd)
+			if err != nil {
+				return err
+			}
+		} else {
+			return fmt.Errorf("invalid choice: %d", choice)
+		}
+	} else {
+		slug, err = promptNewProduct(store, cmd)
+		if err != nil {
+			return err
+		}
+	}
+
+	defaultDocs := fmt.Sprintf("./docs/%s", slug)
+	fmt.Printf("Output directory [%s]: ", defaultDocs)
+
+	var docsDir string
+	if _, err := fmt.Scanln(&docsDir); err != nil {
+		docsDir = ""
+	}
+	if docsDir == "" {
+		docsDir = defaultDocs
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+
+	cfg := &config.ProjectConfig{
+		Product: slug,
+		Output: config.ProjectOutputConfig{
+			Docs:    docsDir,
+			Stories: docsDir + "/stories",
+		},
+	}
+
+	if err := config.WriteProjectConfig(cwd, cfg); err != nil {
+		return err
+	}
+
+	fmt.Println("Created .skycaprc — add it to version control.")
+	return nil
+}
+
+func promptNewProduct(store db.Store, cmd *cobra.Command) (string, error) {
+	fmt.Print("Product name: ")
+	var name string
+	if _, err := fmt.Scanln(&name); err != nil {
+		return "", fmt.Errorf("reading product name: %w", err)
+	}
+	if name == "" {
+		return "", fmt.Errorf("product name is required")
+	}
+
+	slug := toSlug(name)
+	fmt.Printf("Slug [%s]: ", slug)
+	var customSlug string
+	if _, err := fmt.Scanln(&customSlug); err != nil {
+		customSlug = ""
+	}
+	if customSlug != "" {
+		slug = toSlug(customSlug)
+	}
+
+	_, err := store.CreateProduct(cmd.Context(), slug, name, "")
+	if err != nil {
+		return "", err
+	}
+
+	return slug, nil
+}
+
+func toSlug(name string) string {
+	s := strings.ToLower(name)
+	s = strings.ReplaceAll(s, " ", "-")
+	re := regexp.MustCompile(`[^a-z0-9-]`)
+	s = re.ReplaceAllString(s, "")
+	re = regexp.MustCompile(`-+`)
+	s = re.ReplaceAllString(s, "-")
+	return strings.Trim(s, "-")
+}
+
+func dbPath() (string, error) {
+	dir, err := config.SkycapDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "skycap.db"), nil
+}

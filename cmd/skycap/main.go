@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/mwistrand/skycap/internal/cli"
+	"github.com/mwistrand/skycap/cmd"
 )
 
 func main() {
-	if err := cli.Run(os.Args[1:]); err != nil {
+	if err := cmd.NewRootCmd().Execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}

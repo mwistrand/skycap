@@ -1,0 +1,42 @@
+package db
+
+import (
+	"context"
+	"encoding/json"
+)
+
+// Store defines all data access operations. Implementations must be safe for
+// concurrent use from a single goroutine (Skycap is single-threaded).
+type Store interface {
+	// CreateProduct inserts a new product with the given slug, name, and description.
+	CreateProduct(ctx context.Context, slug, name, description string) (*Product, error)
+	// GetProduct returns the product with the given slug, or (nil, nil) if not found.
+	GetProduct(ctx context.Context, slug string) (*Product, error)
+	// ListProducts returns all products ordered by creation time.
+	ListProducts(ctx context.Context) ([]Product, error)
+	// UpdateProductIntake sets the intake data and completion status for a product.
+	UpdateProductIntake(ctx context.Context, slug string, data json.RawMessage, complete bool) error
+
+	// CreateFeature inserts a new feature under the given product.
+	CreateFeature(ctx context.Context, productID, slug, name, description string) (*Feature, error)
+	// GetFeature returns the feature matching productID and slug, or (nil, nil) if not found.
+	GetFeature(ctx context.Context, productID, slug string) (*Feature, error)
+	// ListFeatures returns all features for a product ordered by creation time.
+	ListFeatures(ctx context.Context, productID string) ([]Feature, error)
+	// UpdateFeatureIntake sets the intake data and completion status for a feature.
+	UpdateFeatureIntake(ctx context.Context, id string, data json.RawMessage, complete bool) error
+
+	// CreateSession starts a new session for a product, optionally scoped to a feature.
+	CreateSession(ctx context.Context, productID string, featureID *string, purpose string) (*Session, error)
+	// ListSessions returns sessions for a product, optionally filtered by feature.
+	ListSessions(ctx context.Context, productID string, featureID *string) ([]Session, error)
+	// SaveCheckpoint persists a conversation checkpoint within a session.
+	SaveCheckpoint(ctx context.Context, sessionID string, note string, messages json.RawMessage) (*Checkpoint, error)
+	// GetLatestCheckpoint returns the most recent checkpoint for a session, or (nil, nil) if none.
+	GetLatestCheckpoint(ctx context.Context, sessionID string) (*Checkpoint, error)
+
+	// RecordArtifact records a generated artifact for a product, optionally scoped to a feature.
+	RecordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string) (*Artifact, error)
+	// ListArtifacts returns artifacts for a product, optionally filtered by feature.
+	ListArtifacts(ctx context.Context, productID string, featureID *string) ([]Artifact, error)
+}
