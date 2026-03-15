@@ -27,13 +27,15 @@ type App struct {
 	hintBar    HintBar
 
 	// AI state.
-	aiClient   *ai.Client
-	session    *ai.ConversationSession
-	dbSession  *db.Session // current DB session record
-	streaming  bool        // true while streaming an AI response
-	streamBuf  strings.Builder // accumulates the current AI response
-	streamCh   <-chan ai.StreamChunk // active stream channel
-	generation *GenerationMeta // non-nil when streaming a generation (not conversation)
+	aiClient     *ai.Client
+	session      *ai.ConversationSession
+	dbSession    *db.Session            // current DB session record
+	streaming    bool                   // true while streaming an AI response
+	streamBuf    strings.Builder        // accumulates the current AI response
+	streamCh     <-chan ai.StreamChunk  // active stream channel
+	streamCtx    context.Context        // cancellable context for in-flight streams
+	streamCancel context.CancelFunc     // cancels streamCtx
+	generation   *GenerationMeta        // non-nil when streaming a generation (not conversation)
 
 	width  int
 	height int
@@ -69,16 +71,20 @@ func NewApp(
 		}
 	}
 
+	streamCtx, streamCancel := context.WithCancel(context.Background())
+
 	return App{
-		ctx:        appCtx,
-		store:      store,
-		globalCfg:  globalCfg,
-		projectCfg: projectCfg,
-		contextBar: cb,
-		chatView:   chat,
-		prompt:     prompt,
-		hintBar:    hintBar,
-		aiClient:   aiClient,
+		ctx:          appCtx,
+		store:        store,
+		globalCfg:    globalCfg,
+		projectCfg:   projectCfg,
+		contextBar:   cb,
+		chatView:     chat,
+		prompt:       prompt,
+		hintBar:      hintBar,
+		aiClient:     aiClient,
+		streamCtx:    streamCtx,
+		streamCancel: streamCancel,
 	}
 }
 
@@ -104,6 +110,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.Type {
 		case tea.KeyCtrlC:
+			a.streamCancel()
 			return a, tea.Quit
 		}
 
@@ -220,7 +227,7 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 	}
 	req := a.session.ToRequest(model)
 
-	ch, err := a.aiClient.StreamWithRetry(context.Background(), req)
+	ch, err := a.aiClient.StreamWithRetry(a.streamCtx, req)
 	if err != nil {
 		a.chatView.AddMessage(ChatMessage{
 			Role:    RoleSystem,
@@ -336,42 +343,68 @@ func (a *App) processIntakeToolUse(toolInput string) {
 	ctx := context.Background()
 
 	if a.ctx == nil || a.ctx.ProductSlug == "" {
+		a.intakeWarn("no active product")
 		return
 	}
 
 	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
-	if err != nil || p == nil {
+	if err != nil {
+		a.intakeWarn(fmt.Sprintf("load product: %v", err))
+		return
+	}
+	if p == nil {
+		a.intakeWarn(fmt.Sprintf("product %q not found", a.ctx.ProductSlug))
 		return
 	}
 
 	var existing ai.IntakeData
 	if len(p.IntakeData) > 0 {
 		if err := json.Unmarshal(p.IntakeData, &existing); err != nil {
+			a.intakeWarn(fmt.Sprintf("parse intake data: %v", err))
 			return
 		}
 	}
 
 	merged, err := ai.MergeIntakeData(&existing, json.RawMessage(toolInput))
 	if err != nil {
+		a.intakeWarn(fmt.Sprintf("merge intake data: %v", err))
 		return
 	}
 
 	data, err := json.Marshal(merged)
 	if err != nil {
+		a.intakeWarn(fmt.Sprintf("marshal intake data: %v", err))
 		return
 	}
 
 	if a.ctx.FeatureSlug != "" {
 		f, err := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
-		if err != nil || f == nil {
+		if err != nil {
+			a.intakeWarn(fmt.Sprintf("load feature: %v", err))
+			return
+		}
+		if f == nil {
+			a.intakeWarn(fmt.Sprintf("feature %q not found", a.ctx.FeatureSlug))
 			return
 		}
 		complete := merged.IsProductComplete() && merged.IsFeatureComplete()
-		a.store.UpdateFeatureIntake(ctx, f.ID, data, complete)
+		if err := a.store.UpdateFeatureIntake(ctx, f.ID, data, complete); err != nil {
+			a.intakeWarn(fmt.Sprintf("save feature intake: %v", err))
+		}
 	} else {
 		complete := merged.IsProductComplete()
-		a.store.UpdateProductIntake(ctx, a.ctx.ProductSlug, data, complete)
+		if err := a.store.UpdateProductIntake(ctx, a.ctx.ProductSlug, data, complete); err != nil {
+			a.intakeWarn(fmt.Sprintf("save product intake: %v", err))
+		}
 	}
+}
+
+// intakeWarn adds a warning message to the chat for intake processing failures.
+func (a *App) intakeWarn(msg string) {
+	a.chatView.AddMessage(ChatMessage{
+		Role:    RoleSystem,
+		Content: fmt.Sprintf("⚠ intake update: %s", msg),
+	})
 }
 
 // ensureSession creates a conversation session if none exists.

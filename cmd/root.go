@@ -3,9 +3,10 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
-	"regexp"
-	"strings"
+	"syscall"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mwistrand/skycap/config"
@@ -67,8 +68,28 @@ func runTUI() error {
 	app := tui.NewApp(appCtx, store, globalCfg, projectCfg)
 	p := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
 
-	_, err = p.Run()
-	return err
+	// Handle OS signals for graceful shutdown.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := p.Run()
+		errCh <- err
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-sigCh:
+		p.Quit()
+		select {
+		case err := <-errCh:
+			return err
+		case <-time.After(3 * time.Second):
+			return nil
+		}
+	}
 }
 
 func newVersionCmd() *cobra.Command {
@@ -199,14 +220,14 @@ func promptNewProduct(store db.Store, cmd *cobra.Command) (string, error) {
 		return "", fmt.Errorf("product name is required")
 	}
 
-	slug := toSlug(name)
+	slug := config.Slugify(name)
 	fmt.Printf("Slug [%s]: ", slug)
 	var customSlug string
 	if _, err := fmt.Scanln(&customSlug); err != nil {
 		customSlug = ""
 	}
 	if customSlug != "" {
-		slug = toSlug(customSlug)
+		slug = config.Slugify(customSlug)
 	}
 
 	_, err := store.CreateProduct(cmd.Context(), slug, name, "")
@@ -215,16 +236,6 @@ func promptNewProduct(store db.Store, cmd *cobra.Command) (string, error) {
 	}
 
 	return slug, nil
-}
-
-func toSlug(name string) string {
-	s := strings.ToLower(name)
-	s = strings.ReplaceAll(s, " ", "-")
-	re := regexp.MustCompile(`[^a-z0-9-]`)
-	s = re.ReplaceAllString(s, "")
-	re = regexp.MustCompile(`-+`)
-	s = re.ReplaceAllString(s, "-")
-	return strings.Trim(s, "-")
 }
 
 func dbPath() (string, error) {

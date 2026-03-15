@@ -314,7 +314,7 @@ func (a *App) handleInitCmd(ctx context.Context, args []string) *CommandResult {
 		return &CommandResult{Err: fmt.Errorf("usage: /init <name> (or set an active product with /product open)")}
 	}
 
-	slug := toSlugSimple(name)
+	slug := config.Slugify(name)
 
 	// Use existing product if one matches, otherwise create it.
 	p, err := a.store.GetProduct(ctx, slug)
@@ -360,7 +360,7 @@ func (a *App) handleProductNew(ctx context.Context, args []string) *CommandResul
 
 	name := strings.Join(args[1:], " ")
 
-	slug := toSlugSimple(name)
+	slug := config.Slugify(name)
 	p, err := a.store.CreateProduct(ctx, slug, name, "")
 	if err != nil {
 		return &CommandResult{Err: fmt.Errorf("create product: %w", err)}
@@ -368,14 +368,18 @@ func (a *App) handleProductNew(ctx context.Context, args []string) *CommandResul
 
 	// Start intake session.
 	a.session = ai.NewIntakeSession(p, nil)
-	dbSess, _ := a.store.CreateSession(ctx, p.ID, nil, "intake")
+	msgs := []ChatMessage{
+		{Role: RoleSystem, Content: fmt.Sprintf("Created product: %s. Starting intake conversation.", p.Name)},
+	}
+	dbSess, err := a.store.CreateSession(ctx, p.ID, nil, "intake")
+	if err != nil {
+		msgs = append(msgs, ChatMessage{Role: RoleSystem, Content: fmt.Sprintf("⚠ Could not create session record: %v", err)})
+	}
 	a.dbSession = dbSess
 
 	return &CommandResult{
-		ChatMessages: []ChatMessage{
-			{Role: RoleSystem, Content: fmt.Sprintf("Created product: %s. Starting intake conversation.", p.Name)},
-		},
-		SetProduct: &p.Slug,
+		ChatMessages: msgs,
+		SetProduct:   &p.Slug,
 	}
 }
 
@@ -386,7 +390,7 @@ func (a *App) handleFeatureNew(ctx context.Context, args []string, p *db.Product
 	}
 
 	name := strings.Join(args[1:], " ")
-	slug := toSlugSimple(name)
+	slug := config.Slugify(name)
 
 	f, err := a.store.CreateFeature(ctx, p.ID, slug, name, "")
 	if err != nil {
@@ -396,14 +400,18 @@ func (a *App) handleFeatureNew(ctx context.Context, args []string, p *db.Product
 	// Start feature intake session.
 	a.session = ai.NewIntakeSession(p, f)
 	fid := f.ID
-	dbSess, _ := a.store.CreateSession(ctx, p.ID, &fid, "intake")
+	msgs := []ChatMessage{
+		{Role: RoleSystem, Content: fmt.Sprintf("Created feature: %s. Starting intake conversation.", f.Name)},
+	}
+	dbSess, err := a.store.CreateSession(ctx, p.ID, &fid, "intake")
+	if err != nil {
+		msgs = append(msgs, ChatMessage{Role: RoleSystem, Content: fmt.Sprintf("⚠ Could not create session record: %v", err)})
+	}
 	a.dbSession = dbSess
 
 	return &CommandResult{
-		ChatMessages: []ChatMessage{
-			{Role: RoleSystem, Content: fmt.Sprintf("Created feature: %s. Starting intake conversation.", f.Name)},
-		},
-		SetFeature: &f.Slug,
+		ChatMessages: msgs,
+		SetFeature:   &f.Slug,
 	}
 }
 
@@ -829,18 +837,6 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 	}
 }
 
-func toSlugSimple(name string) string {
-	s := strings.ToLower(name)
-	s = strings.ReplaceAll(s, " ", "-")
-	var result strings.Builder
-	for _, c := range s {
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
-			result.WriteRune(c)
-		}
-	}
-	return strings.Trim(result.String(), "-")
-}
-
 // handleResetCmd handles /reset with confirmation via the "confirm" keyword.
 func (a *App) handleResetCmd(ctx context.Context, args []string) *CommandResult {
 	// Determine the target and whether this is a confirmed action.
@@ -1074,7 +1070,7 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 			result.StreamRequest.Model = model
 		}
 
-		ch, err := a.aiClient.StreamWithRetry(context.Background(), *result.StreamRequest)
+		ch, err := a.aiClient.StreamWithRetry(a.streamCtx, *result.StreamRequest)
 		if err != nil {
 			a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: "✗ " + err.Error()})
 			return nil

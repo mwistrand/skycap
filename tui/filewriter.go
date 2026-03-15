@@ -14,7 +14,7 @@ import (
 // Product-level: product.{type}.md (or product.deep-dive.{topic}.md)
 // Feature-level: features/{slug}/{type}.md (or features/{slug}/deep-dive.{topic}.md)
 func ResolveArtifactPath(cfg *config.ProjectConfig, artifactType string, featureSlug string, topic string) string {
-	safeTopic := slugify(topic)
+	safeTopic := config.Slugify(topic)
 
 	if featureSlug != "" {
 		if artifactType == "deep-dive" && safeTopic != "" {
@@ -27,19 +27,6 @@ func ResolveArtifactPath(cfg *config.ProjectConfig, artifactType string, feature
 		return fmt.Sprintf("product.deep-dive.%s.md", safeTopic)
 	}
 	return fmt.Sprintf("product.%s.md", artifactType)
-}
-
-// slugify converts a string to a filesystem-safe slug.
-func slugify(s string) string {
-	s = strings.ToLower(s)
-	s = strings.ReplaceAll(s, " ", "-")
-	var result strings.Builder
-	for _, c := range s {
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
-			result.WriteRune(c)
-		}
-	}
-	return strings.Trim(result.String(), "-")
 }
 
 // ResolveArtifactBasePath returns the base directory for artifact output.

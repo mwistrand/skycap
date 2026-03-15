@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // JiraClient wraps the Jira REST API v3.
@@ -24,7 +25,7 @@ func NewJiraClient(baseURL, email, token string) *JiraClient {
 		baseURL:    strings.TrimRight(baseURL, "/"),
 		email:      email,
 		token:      token,
-		httpClient: &http.Client{},
+		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}
 }
 

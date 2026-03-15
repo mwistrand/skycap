@@ -543,25 +543,6 @@ func TestFeatureNew(t *testing.T) {
 	}
 }
 
-func TestToSlugSimple(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"My App", "my-app"},
-		{"Hello World 123", "hello-world-123"},
-		{"special!@#chars", "specialchars"},
-		{"--leading-trailing--", "leading-trailing"},
-		{"UPPER CASE", "upper-case"},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		got := toSlugSimple(tt.input)
-		if got != tt.want {
-			t.Errorf("toSlugSimple(%q) = %q, want %q", tt.input, got, tt.want)
-		}
-	}
-}
 
 func TestProductNewRequiresName(t *testing.T) {
 	app := newTestApp(t)

@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"time"
 )
 
 const (
@@ -31,7 +33,12 @@ func NewClient(apiKey, model string) *Client {
 		apiKey:  apiKey,
 		model:   model,
 		baseURL: DefaultBaseURL,
-		httpClient: &http.Client{},
+		httpClient: &http.Client{
+			Transport: &http.Transport{
+				DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+				ResponseHeaderTimeout: 30 * time.Second,
+			},
+		},
 	}
 }
 
