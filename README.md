@@ -20,6 +20,12 @@ Launch the TUI:
 skycap
 ```
 
+Set up global configuration (API key, default model):
+
+```sh
+skycap setup
+```
+
 Initialize a project directory (creates `.skycaprc`):
 
 ```sh
@@ -63,7 +69,14 @@ Create a product or feature with `/product new` or `/feature new` to start an in
 
 ## Configuration
 
-### Global config: `~/.skycap/config.toml`
+### Global config
+
+Run `skycap setup` to create the config interactively, or edit the file directly.
+
+| Platform | Path |
+|----------|------|
+| Linux/macOS | `~/.config/skycap/config.toml` |
+| Custom | `$XDG_CONFIG_HOME/skycap/config.toml` |
 
 ```toml
 [anthropic]
@@ -96,8 +109,15 @@ jira_project_key = "PROJ"
 Skycap resolves the active product using this priority:
 
 1. `.skycaprc` in the current directory or an ancestor
-2. `~/.skycap/context.json` (persisted from the last `/product open` command)
+2. Persisted context from the last `/product open` command
 
 ## Data storage
 
-Skycap stores all data in a SQLite database at `~/.skycap/skycap.db`. The schema is migrated automatically on startup.
+Skycap stores its database and runtime state in the XDG data directory:
+
+| Platform | Path |
+|----------|------|
+| Linux/macOS | `~/.local/share/skycap/` |
+| Custom | `$XDG_DATA_HOME/skycap/` |
+
+The SQLite database (`skycap.db`) and session context (`context.json`) are stored here. The schema is migrated automatically on startup.

@@ -8,7 +8,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// GlobalConfig represents ~/.skycap/config.toml.
+// GlobalConfig represents the global skycap configuration file.
 type GlobalConfig struct {
 	Anthropic AnthropicConfig `toml:"anthropic"`
 	Defaults  DefaultsConfig  `toml:"defaults"`
@@ -28,30 +28,58 @@ type DefaultsConfig struct {
 	OutputDir string `toml:"output_dir"`
 }
 
-// SkycapDir returns the path to ~/.skycap/, creating it if necessary.
-func SkycapDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("get home dir: %w", err)
+// ConfigDir returns the config directory for skycap, creating it if necessary.
+// Uses $XDG_CONFIG_HOME/skycap if set, otherwise ~/.config/skycap.
+func ConfigDir() (string, error) {
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("get home dir: %w", err)
+		}
+		base = filepath.Join(home, ".config")
 	}
-	dir := filepath.Join(home, ".skycap")
+	dir := filepath.Join(base, "skycap")
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", fmt.Errorf("create ~/.skycap: %w", err)
+		return "", fmt.Errorf("create config dir: %w", err)
 	}
 	return dir, nil
 }
 
-// LoadGlobal reads ~/.skycap/config.toml. If the file doesn't exist,
-// it returns a default config (and creates the directory).
+// DataDir returns the data directory for skycap, creating it if necessary.
+// Uses $XDG_DATA_HOME/skycap if set, otherwise ~/.local/share/skycap.
+func DataDir() (string, error) {
+	base := os.Getenv("XDG_DATA_HOME")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("get home dir: %w", err)
+		}
+		base = filepath.Join(home, ".local", "share")
+	}
+	dir := filepath.Join(base, "skycap")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", fmt.Errorf("create data dir: %w", err)
+	}
+	return dir, nil
+}
+
+// SkycapDir returns the data directory. Use DataDir directly for new code.
+func SkycapDir() (string, error) {
+	return DataDir()
+}
+
+// LoadGlobal reads the global config. If the file doesn't exist,
+// it returns a default config.
 func LoadGlobal() (*GlobalConfig, error) {
 	return loadGlobalFrom("")
 }
 
-// loadGlobalFrom loads from a specific directory, or ~/.skycap if dir is empty.
+// loadGlobalFrom loads from a specific directory, or the config dir if empty.
 func loadGlobalFrom(dir string) (*GlobalConfig, error) {
 	if dir == "" {
 		var err error
-		dir, err = SkycapDir()
+		dir, err = ConfigDir()
 		if err != nil {
 			return nil, err
 		}
@@ -74,6 +102,11 @@ func loadGlobalFrom(dir string) (*GlobalConfig, error) {
 	}
 
 	return cfg, nil
+}
+
+// Path returns the resolved config file path.
+func (c *GlobalConfig) Path() string {
+	return c.path
 }
 
 // Save writes the config back to disk.

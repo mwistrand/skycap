@@ -50,19 +50,20 @@ func resolveContextFrom(startDir, globalDir string) (*AppContext, error) {
 	return ctx, nil
 }
 
-// SaveContext writes the current context to ~/.skycap/context.json.
+// SaveContext writes the current context to the data directory.
 func SaveContext(ctx *AppContext) error {
 	return saveContextTo(ctx, "")
 }
 
-func saveContextTo(ctx *AppContext, globalDir string) error {
-	if globalDir == "" {
+func saveContextTo(ctx *AppContext, dataDir string) error {
+	if dataDir == "" {
 		var err error
-		globalDir, err = SkycapDir()
+		dataDir, err = DataDir()
 		if err != nil {
 			return err
 		}
 	}
+	globalDir := dataDir
 
 	path := filepath.Join(globalDir, "context.json")
 	data, err := json.MarshalIndent(ctx, "", "  ")
@@ -77,11 +78,11 @@ func saveContextTo(ctx *AppContext, globalDir string) error {
 
 func loadContextJSON(globalDir string) (*AppContext, error) {
 	if globalDir == "" {
-		home, err := os.UserHomeDir()
+		var err error
+		globalDir, err = DataDir()
 		if err != nil {
-			return nil, nil // can't find home, skip
+			return nil, nil
 		}
-		globalDir = filepath.Join(home, ".skycap")
 	}
 
 	path := filepath.Join(globalDir, "context.json")

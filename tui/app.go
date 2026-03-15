@@ -176,7 +176,7 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 	if a.aiClient == nil {
 		a.chatView.AddMessage(ChatMessage{
 			Role:    RoleSystem,
-			Content: "✗ No API key configured. Run /config set api-key <key> or set SKYCAP_ANTHROPIC_API_KEY.",
+			Content: "✗ No API key configured. Run 'skycap setup' or set SKYCAP_ANTHROPIC_API_KEY.",
 		})
 		return a, nil
 	}

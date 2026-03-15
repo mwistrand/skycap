@@ -29,6 +29,7 @@ func NewRootCmd() *cobra.Command {
 
 	root.AddCommand(newVersionCmd())
 	root.AddCommand(newInitCmd())
+	root.AddCommand(newSetupCmd())
 
 	return root
 }
@@ -220,7 +221,7 @@ func toSlug(name string) string {
 }
 
 func dbPath() (string, error) {
-	dir, err := config.SkycapDir()
+	dir, err := config.DataDir()
 	if err != nil {
 		return "", err
 	}
