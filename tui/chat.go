@@ -41,7 +41,8 @@ func (c *ChatView) SetSize(width, height int) {
 	c.rerender()
 }
 
-// SetFeatureMode controls the user badge color.
+// SetFeatureMode controls the user badge color. The change takes effect on the
+// next render (e.g., when a message is added or the viewport is resized).
 func (c *ChatView) SetFeatureMode(featureMode bool) {
 	c.inFeatureMode = featureMode
 }
@@ -83,9 +84,16 @@ func (c *ChatView) rerender() {
 	var lines []string
 	maxContentWidth := c.width - 4 // leave room for borders/padding
 
+	padLine := lipgloss.NewStyle().
+		Width(c.width).
+		Background(ColorBgMain)
+
 	for _, msg := range c.messages {
-		lines = append(lines, c.renderMessage(msg, maxContentWidth))
-		lines = append(lines, "") // blank line between messages
+		rendered := c.renderMessage(msg, maxContentWidth)
+		for _, line := range strings.Split(rendered, "\n") {
+			lines = append(lines, padLine.Render(line))
+		}
+		lines = append(lines, padLine.Render("")) // blank line between messages
 	}
 
 	c.viewport.SetContent(strings.Join(lines, "\n"))
