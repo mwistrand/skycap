@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -32,6 +33,7 @@ type App struct {
 	streaming  bool        // true while streaming an AI response
 	streamBuf  strings.Builder // accumulates the current AI response
 	streamCh   <-chan ai.StreamChunk // active stream channel
+	generation *GenerationMeta // non-nil when streaming a generation (not conversation)
 
 	width  int
 	height int
@@ -190,8 +192,8 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 		if result != nil && result.Quit {
 			return a, tea.Quit
 		}
-		a.applyCommandResult(result)
-		return a, nil
+		cmd := a.applyCommandResult(result)
+		return a, cmd
 	}
 
 	// Free-form text → send to AI.
@@ -256,9 +258,15 @@ func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 	if msg.Done {
 		a.streaming = false
 		content := a.streamBuf.String()
-		if content != "" && a.session != nil {
+
+		if a.generation != nil {
+			// Artifact generation completed — write file and record.
+			a.completeGeneration(content)
+			a.generation = nil
+		} else if content != "" && a.session != nil {
 			a.session.AddAssistant(content)
 		}
+
 		a.streamBuf.Reset()
 		a.streamCh = nil
 		return a, nil
@@ -281,6 +289,46 @@ func (a App) handleToolUse(msg ToolUseMsg) (tea.Model, tea.Cmd) {
 		return a, waitForStreamChunk(a.streamCh)
 	}
 	return a, nil
+}
+
+// completeGeneration writes the artifact file and records it in the DB.
+func (a *App) completeGeneration(content string) {
+	gen := a.generation
+	if gen == nil || content == "" {
+		return
+	}
+
+	wordCount, err := WriteArtifact(gen.BasePath, gen.RelativePath, content)
+	if err != nil {
+		a.chatView.AddMessage(ChatMessage{
+			Role:    RoleSystem,
+			Content: "✗ Failed to write artifact: " + err.Error(),
+		})
+		return
+	}
+
+	// Record in DB.
+	_, err = a.store.RecordArtifact(
+		context.Background(),
+		gen.ProductID,
+		gen.FeatureID,
+		gen.ArtifactType,
+		gen.Title,
+		gen.RelativePath,
+	)
+	if err != nil {
+		a.chatView.AddMessage(ChatMessage{
+			Role:    RoleSystem,
+			Content: "✗ Failed to record artifact: " + err.Error(),
+		})
+		return
+	}
+
+	// Artifact confirmation.
+	a.chatView.AddMessage(ChatMessage{
+		Role:    RoleArtifact,
+		Content: fmt.Sprintf("↳ %s/%s   %d words · generated", gen.BasePath, gen.RelativePath, wordCount),
+	})
 }
 
 // processIntakeToolUse merges tool output into the intake data and persists it.

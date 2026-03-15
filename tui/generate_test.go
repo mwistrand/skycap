@@ -1,0 +1,169 @@
+package tui
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/mwistrand/skycap/ai"
+)
+
+func setupCompleteProduct(t *testing.T, app *App) {
+	t.Helper()
+
+	_, err := app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	if err != nil {
+		t.Fatalf("CreateProduct: %v", err)
+	}
+
+	data, _ := json.Marshal(ai.IntakeData{
+		ProblemStatement: "Devs skip product thinking",
+		TargetUser:       "Indie developers",
+		CoreJobs:         "Go from idea to PRD",
+		OutOfScope:       "Code generation",
+		SuccessMetrics:   "50% of users generate a PRD within 1 week",
+	})
+	if err := app.store.UpdateProductIntake(ctx(), "skycap", data, true); err != nil {
+		t.Fatalf("UpdateProductIntake: %v", err)
+	}
+
+	app.ctx.ProductSlug = "skycap"
+}
+
+func TestGenerateRequiresProduct(t *testing.T) {
+	app := newTestApp(t)
+
+	result, _ := app.tryDispatchCommand("/generate prd")
+	if result.Err == nil {
+		t.Fatal("expected error when no product active")
+	}
+}
+
+func TestGenerateIncompleteIntake(t *testing.T) {
+	app := newTestApp(t)
+
+	app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.ctx.ProductSlug = "skycap"
+
+	result, _ := app.tryDispatchCommand("/generate prd")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	// Should have a gate message, not a StreamRequest.
+	if result.StreamRequest != nil {
+		t.Error("expected no StreamRequest for incomplete intake")
+	}
+	if len(result.ChatMessages) == 0 {
+		t.Fatal("expected gate error message")
+	}
+	msg := result.ChatMessages[0].Content
+	if !strings.Contains(msg, "Not ready") {
+		t.Errorf("expected gate message, got: %q", msg)
+	}
+}
+
+func TestGeneratePRDWithCompleteIntake(t *testing.T) {
+	app := newTestApp(t)
+	setupCompleteProduct(t, app)
+
+	result, _ := app.tryDispatchCommand("/generate prd")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if result.StreamRequest == nil {
+		t.Fatal("expected StreamRequest")
+	}
+	if result.Generation == nil {
+		t.Fatal("expected Generation metadata")
+	}
+	if result.Generation.ArtifactType != "prd" {
+		t.Errorf("ArtifactType = %q, want %q", result.Generation.ArtifactType, "prd")
+	}
+	if result.Generation.RelativePath != "product.prd.md" {
+		t.Errorf("RelativePath = %q, want %q", result.Generation.RelativePath, "product.prd.md")
+	}
+	// Check that "Writing to..." message exists.
+	if len(result.ChatMessages) == 0 || !strings.Contains(result.ChatMessages[0].Content, "/generate prd") {
+		t.Error("expected 'Writing to' command message")
+	}
+}
+
+func TestGenerateDeepDiveRequiresTopic(t *testing.T) {
+	app := newTestApp(t)
+	setupCompleteProduct(t, app)
+
+	result, _ := app.tryDispatchCommand("/generate deep-dive")
+	if result.Err == nil {
+		t.Fatal("expected error for deep-dive without topic")
+	}
+}
+
+func TestGenerateDeepDiveWithTopic(t *testing.T) {
+	app := newTestApp(t)
+	setupCompleteProduct(t, app)
+
+	result, _ := app.tryDispatchCommand("/generate deep-dive authentication")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if result.StreamRequest == nil {
+		t.Fatal("expected StreamRequest")
+	}
+	if !strings.Contains(result.StreamRequest.System, "authentication") {
+		t.Error("expected topic in generation prompt")
+	}
+	if result.Generation.RelativePath != "product.deep-dive.authentication.md" {
+		t.Errorf("RelativePath = %q", result.Generation.RelativePath)
+	}
+}
+
+func TestGenerateSpecRequiresFeature(t *testing.T) {
+	app := newTestApp(t)
+	setupCompleteProduct(t, app)
+
+	result, _ := app.tryDispatchCommand("/generate spec")
+	if result.Err == nil {
+		t.Fatal("expected error for spec without active feature")
+	}
+}
+
+func TestGenerateNoArgs(t *testing.T) {
+	app := newTestApp(t)
+	setupCompleteProduct(t, app)
+
+	result, _ := app.tryDispatchCommand("/generate")
+	if result.Err == nil {
+		t.Fatal("expected error for /generate without arguments")
+	}
+}
+
+func TestGenerateUnknownType(t *testing.T) {
+	app := newTestApp(t)
+	setupCompleteProduct(t, app)
+
+	result, _ := app.tryDispatchCommand("/generate foobar")
+	if result.Err == nil {
+		t.Fatal("expected error for unknown artifact type")
+	}
+	if !strings.Contains(result.Err.Error(), "unknown artifact type") {
+		t.Errorf("expected 'unknown artifact type' in error, got: %q", result.Err.Error())
+	}
+}
+
+func TestStatusIncludesIntakeStatus(t *testing.T) {
+	app := newTestApp(t)
+	setupCompleteProduct(t, app)
+
+	result, _ := app.tryDispatchCommand("/status")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	msg := result.ChatMessages[0].Content
+	if !strings.Contains(msg, "Artifacts") {
+		t.Error("expected Artifacts in status output")
+	}
+	// Should show all artifact types as unchecked since none generated yet.
+	if !strings.Contains(msg, "✗ Prd") {
+		t.Errorf("expected ✗ Prd in status: %q", msg)
+	}
+}

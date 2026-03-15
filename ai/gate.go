@@ -1,0 +1,93 @@
+package ai
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/mwistrand/skycap/db"
+)
+
+// ProductArtifactTypes is the set of artifact types that can be generated at the product level.
+var ProductArtifactTypes = map[string]bool{
+	"prd":         true,
+	"competitive": true,
+	"glossary":    true,
+	"deep-dive":   true,
+}
+
+// FeatureArtifactTypes is the set of artifact types that can be generated at the feature level.
+var FeatureArtifactTypes = map[string]bool{
+	"research-brief": true,
+	"spec":           true,
+	"stories":        true,
+	"deep-dive":      true, // deep-dive works at both levels
+}
+
+// GateResult describes whether an artifact can be generated.
+type GateResult struct {
+	Ready         bool
+	MissingFields []string
+	Error         string
+}
+
+// CheckIntakeGate determines if intake is sufficiently complete to generate
+// the requested artifact type.
+func CheckIntakeGate(product *db.Product, feature *db.Feature, artifactType string) GateResult {
+	if product == nil {
+		return GateResult{Error: "no active product"}
+	}
+
+	isFeatureArtifact := FeatureArtifactTypes[artifactType] && feature != nil
+
+	var data IntakeData
+	if len(product.IntakeData) > 0 {
+		if err := json.Unmarshal(product.IntakeData, &data); err != nil {
+			return GateResult{Error: fmt.Sprintf("corrupt product intake data: %v", err)}
+		}
+	}
+
+	// Product intake must always be complete.
+	if !data.IsProductComplete() {
+		return GateResult{
+			Ready:         false,
+			MissingFields: data.MissingFields(false),
+		}
+	}
+
+	// For feature-level artifacts, feature intake must also be complete.
+	if isFeatureArtifact {
+		// Overlay feature intake data on top of product data so feature-level
+		// checks inherit already-collected product fields.
+		featureData := data
+		if len(feature.IntakeData) > 0 {
+			if err := json.Unmarshal(feature.IntakeData, &featureData); err != nil {
+				return GateResult{Error: fmt.Sprintf("corrupt feature intake data: %v", err)}
+			}
+		}
+
+		if !featureData.IsFeatureComplete() {
+			return GateResult{
+				Ready:         false,
+				MissingFields: featureData.MissingFields(true),
+			}
+		}
+	}
+
+	return GateResult{Ready: true}
+}
+
+// FormatGateError returns a user-friendly message for a blocked gate.
+func FormatGateError(artifactType string, result GateResult) string {
+	if result.Error != "" {
+		return fmt.Sprintf("✗ %s", result.Error)
+	}
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("✗ Not ready to generate %s yet.\n\n", artifactType))
+	sb.WriteString("  Missing: ")
+	sb.WriteString(strings.Join(result.MissingFields, ", "))
+	sb.WriteString("\n\n  Run /session start to continue the intake conversation,\n")
+	sb.WriteString("  or talk to me here — I'll pick up where we left off.")
+	return sb.String()
+}

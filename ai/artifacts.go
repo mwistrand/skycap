@@ -1,0 +1,221 @@
+package ai
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/mwistrand/skycap/db"
+)
+
+// PRDPrompt is the system prompt for generating a Product Requirements Document.
+const PRDPrompt = `You are generating a Product Requirements Document for a developer who has completed
+a product discovery session with Skycap.
+
+Product context:
+%s
+
+Generate a PRD in Markdown with these sections:
+1. Problem Statement
+2. Target Users (primary and secondary)
+3. Jobs to Be Done
+4. Proposed Solution Overview
+5. Feature Requirements (what the product must do, organized by priority: must/should/nice)
+6. Out of Scope
+7. Success Metrics
+8. Open Questions
+
+Write for a technical audience. Be precise. Do not add fluff. If a section cannot be
+completed due to missing context, say so explicitly rather than filling it with generic text.
+Output raw Markdown only — no preamble, no "Here is your PRD:" wrapper.`
+
+// CompetitivePrompt is the system prompt for generating a competitive landscape analysis.
+const CompetitivePrompt = `You are generating a competitive landscape analysis for a developer who has
+completed product discovery with Skycap.
+
+Product context:
+%s
+
+Generate a competitive analysis in Markdown with:
+1. Market Overview — brief summary of the space
+2. Key Competitors — for each: name, what they do, strengths, weaknesses, pricing model
+3. Differentiation — what makes this product different
+4. Gaps and Opportunities — what competitors miss that this product can address
+5. Risks — where competitors have an advantage that will be hard to overcome
+
+Be specific and honest. Do not fabricate competitor names — if you don't have enough
+context to name real competitors, describe the category of tools instead.
+Output raw Markdown only.`
+
+// GlossaryPrompt is the system prompt for generating a domain terminology glossary.
+const GlossaryPrompt = `You are generating a domain terminology glossary for a developer who has
+completed product discovery with Skycap.
+
+Product context:
+%s
+
+Generate a glossary in Markdown:
+- Each term as a ## heading
+- Definition in plain language (1-3 sentences)
+- Include domain-specific terms, acronyms, and any jargon used during discovery
+- Order alphabetically
+- Include 10-25 terms that are most relevant to this product's domain
+
+Output raw Markdown only.`
+
+// DeepDivePrompt is the system prompt for generating a domain knowledge deep-dive.
+const DeepDivePrompt = `You are generating a domain knowledge brief on the topic "%s" for a developer
+building the following product.
+
+Product context:
+%s
+
+Generate a deep-dive brief in Markdown covering:
+1. Background — what this topic is and why it matters for this product
+2. Key Concepts — the essential things a developer needs to understand
+3. Common Patterns — how this is typically implemented or handled
+4. Pitfalls — mistakes to avoid, edge cases, security considerations
+5. Resources — where to learn more (general categories, not specific URLs)
+
+Write for a developer audience. Be practical, not academic.
+Output raw Markdown only.`
+
+// ResearchBriefPrompt is the system prompt for generating a feature research brief.
+const ResearchBriefPrompt = `You are generating a research brief for a feature within a product that has
+completed discovery with Skycap.
+
+Product context:
+%s
+
+Feature context:
+%s
+
+Generate a research brief in Markdown with:
+1. Problem Framing — what user problem this feature addresses
+2. User Context — when and where the user encounters this need
+3. Prior Art — how similar features work in other products
+4. Constraints — technical or business constraints to consider
+5. Open Questions — what still needs to be figured out
+
+Output raw Markdown only.`
+
+// SpecPrompt is the system prompt for generating a feature specification.
+const SpecPrompt = `You are generating a feature specification for a feature that has completed
+discovery with Skycap.
+
+Product context:
+%s
+
+Feature context:
+%s
+
+Generate a feature spec in Markdown with:
+1. Overview — one paragraph summary
+2. User Stories — who does what and why
+3. Functional Requirements — what the feature must do (numbered list)
+4. Non-Functional Requirements — performance, security, accessibility
+5. Data Model Changes — any new entities or fields needed
+6. API/Interface Changes — endpoints, commands, or UI elements
+7. Edge Cases — unusual states and how to handle them
+8. Acceptance Criteria — how to verify the feature works
+
+Output raw Markdown only.`
+
+// StoriesPrompt is the system prompt for generating user stories.
+const StoriesPrompt = `You are generating user stories for a feature that has completed discovery
+with Skycap. These stories should be ready to import into a project management tool.
+
+Product context:
+%s
+
+Feature context:
+%s
+
+Generate user stories in Markdown using this exact format for each story:
+
+## Story: As a [user type], I want to [action] so that [benefit]
+
+**Acceptance Criteria:**
+- Given [context], when [action], then [result]
+- ...
+
+**Story Points:** [1-8]
+**Priority:** [High|Medium|Low]
+---
+
+Rules:
+- Each story should be independently deliverable
+- Keep stories small (1-5 story points)
+- Write acceptance criteria in Given/When/Then format
+- Order by priority (High first)
+- Include 5-15 stories depending on feature complexity
+Output raw Markdown only.`
+
+// BuildGenerationRequest creates a CompletionRequest for generating an artifact.
+func BuildGenerationRequest(artifactType string, product *db.Product, feature *db.Feature, topic string) (CompletionRequest, error) {
+	productContext := formatContext(product)
+	featureContext := ""
+	if feature != nil {
+		featureContext = formatFeatureContext(feature)
+	}
+
+	var system string
+	switch artifactType {
+	case "prd":
+		system = fmt.Sprintf(PRDPrompt, productContext)
+	case "competitive":
+		system = fmt.Sprintf(CompetitivePrompt, productContext)
+	case "glossary":
+		system = fmt.Sprintf(GlossaryPrompt, productContext)
+	case "deep-dive":
+		if topic == "" {
+			return CompletionRequest{}, fmt.Errorf("deep-dive requires a topic")
+		}
+		system = fmt.Sprintf(DeepDivePrompt, topic, productContext)
+	case "research-brief":
+		system = fmt.Sprintf(ResearchBriefPrompt, productContext, featureContext)
+	case "spec":
+		system = fmt.Sprintf(SpecPrompt, productContext, featureContext)
+	case "stories":
+		system = fmt.Sprintf(StoriesPrompt, productContext, featureContext)
+	default:
+		return CompletionRequest{}, fmt.Errorf("unknown artifact type: %s", artifactType)
+	}
+
+	return CompletionRequest{
+		MaxTokens: 8192,
+		System:    system,
+		Messages:  []Message{{Role: "user", Content: fmt.Sprintf("Generate the %s now.", artifactType)}},
+	}, nil
+}
+
+func formatContext(p *db.Product) string {
+	if p == nil {
+		return "(no product context)"
+	}
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Product: %s\n", p.Name))
+	if p.Description.Valid {
+		sb.WriteString(fmt.Sprintf("Description: %s\n", p.Description.String))
+	}
+	if len(p.IntakeData) > 0 {
+		sb.WriteString("Intake data:\n")
+		sb.WriteString(string(p.IntakeData))
+	}
+	return sb.String()
+}
+
+func formatFeatureContext(f *db.Feature) string {
+	if f == nil {
+		return "(no feature context)"
+	}
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Feature: %s\n", f.Name))
+	if f.Description.Valid {
+		sb.WriteString(fmt.Sprintf("Description: %s\n", f.Description.String))
+	}
+	if len(f.IntakeData) > 0 {
+		sb.WriteString("Intake data:\n")
+		sb.WriteString(string(f.IntakeData))
+	}
+	return sb.String()
+}

@@ -7,18 +7,31 @@ import (
 	"strings"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mwistrand/skycap/ai"
 	"github.com/mwistrand/skycap/config"
 	"github.com/mwistrand/skycap/db"
 )
 
+// GenerationMeta tracks a pending artifact generation for post-stream handling.
+type GenerationMeta struct {
+	ArtifactType string
+	BasePath     string
+	RelativePath string
+	Title        string
+	ProductID    string
+	FeatureID    *string
+}
+
 // CommandResult holds the output of a slash-command handler.
 type CommandResult struct {
-	ChatMessages []ChatMessage
-	SetProduct   *string // product slug (nil = no change)
-	SetFeature   *string // feature slug (nil = no change, "" = clear)
-	Quit         bool
-	Err          error
+	ChatMessages  []ChatMessage
+	SetProduct    *string // product slug (nil = no change)
+	SetFeature    *string // feature slug (nil = no change, "" = clear)
+	StreamRequest *ai.CompletionRequest
+	Generation    *GenerationMeta // non-nil if this is a generation stream
+	Quit          bool
+	Err           error
 }
 
 // tryDispatchCommand checks if input is a slash command and handles it.
@@ -50,7 +63,7 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 	case "session":
 		return a.handleSessionCmd(ctx, args)
 	case "generate":
-		return stubResult("Generate commands coming in Phase 4.")
+		return a.handleGenerateCmd(ctx, args)
 	case "export":
 		return stubResult("Export commands coming in Phase 5.")
 	case "reset":
@@ -390,6 +403,88 @@ func (a *App) handleFeatureNew(ctx context.Context, args []string, p *db.Product
 			{Role: RoleSystem, Content: fmt.Sprintf("Created feature: %s. Starting intake conversation.", f.Name)},
 		},
 		SetFeature: &f.Slug,
+	}
+}
+
+// handleGenerateCmd dispatches /generate subcommands.
+func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResult {
+	if a.ctx == nil || a.ctx.ProductSlug == "" {
+		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
+	}
+	if len(args) == 0 {
+		return &CommandResult{Err: fmt.Errorf("usage: /generate <prd|competitive|glossary|deep-dive|research-brief|spec|stories>")}
+	}
+
+	artifactType := args[0]
+	if !ai.ProductArtifactTypes[artifactType] && !ai.FeatureArtifactTypes[artifactType] {
+		return &CommandResult{Err: fmt.Errorf("unknown artifact type %q; valid types: prd, competitive, glossary, deep-dive, research-brief, spec, stories", artifactType)}
+	}
+
+	var topic string
+	if artifactType == "deep-dive" {
+		if len(args) < 2 {
+			return &CommandResult{Err: fmt.Errorf("usage: /generate deep-dive <topic>")}
+		}
+		topic = strings.Join(args[1:], " ")
+	}
+
+	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
+	if err != nil || p == nil {
+		return &CommandResult{Err: fmt.Errorf("product %q not found", a.ctx.ProductSlug)}
+	}
+
+	var f *db.Feature
+	var featureID *string
+	featureSlug := ""
+	if a.ctx.FeatureSlug != "" {
+		f, _ = a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
+		if f != nil {
+			featureID = &f.ID
+			featureSlug = f.Slug
+		}
+	}
+
+	// Check if feature-level artifact needs a feature.
+	if ai.FeatureArtifactTypes[artifactType] && !ai.ProductArtifactTypes[artifactType] && f == nil {
+		return &CommandResult{Err: fmt.Errorf("/%s requires an active feature — run /feature open <slug>", artifactType)}
+	}
+
+	// Intake gate.
+	gate := ai.CheckIntakeGate(p, f, artifactType)
+	if !gate.Ready {
+		return &CommandResult{
+			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: ai.FormatGateError(artifactType, gate)}},
+		}
+	}
+
+	// Build the generation request.
+	req, err := ai.BuildGenerationRequest(artifactType, p, f, topic)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+
+	// Resolve output path.
+	basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
+	relPath := ResolveArtifactPath(a.projectCfg, artifactType, featureSlug, topic)
+
+	title := titleCase(artifactType)
+	if topic != "" {
+		title += ": " + topic
+	}
+
+	return &CommandResult{
+		ChatMessages: []ChatMessage{
+			{Role: RoleCommand, Content: fmt.Sprintf("/generate %s · writing to %s/%s...", artifactType, basePath, relPath)},
+		},
+		StreamRequest: &req,
+		Generation: &GenerationMeta{
+			ArtifactType: artifactType,
+			BasePath:     basePath,
+			RelativePath: relPath,
+			Title:        title,
+			ProductID:    p.ID,
+			FeatureID:    featureID,
+		},
 	}
 }
 
@@ -756,9 +851,10 @@ func titleCase(s string) string {
 }
 
 // applyCommandResult processes a CommandResult, updating the TUI state.
-func (a *App) applyCommandResult(result *CommandResult) {
+// Returns a tea.Cmd if streaming needs to start.
+func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 	if result == nil {
-		return
+		return nil
 	}
 
 	if result.Err != nil {
@@ -767,11 +863,35 @@ func (a *App) applyCommandResult(result *CommandResult) {
 			Content: "✗ " + result.Err.Error(),
 			Time:    time.Now(),
 		})
-		return
+		return nil
 	}
 
 	for _, msg := range result.ChatMessages {
 		a.chatView.AddMessage(msg)
+	}
+
+	// Start streaming if there's a generation request.
+	if result.StreamRequest != nil && a.aiClient != nil {
+		model := ""
+		if a.globalCfg != nil {
+			model = a.globalCfg.Defaults.Model
+		}
+		if result.StreamRequest.Model == "" {
+			result.StreamRequest.Model = model
+		}
+
+		ch, err := a.aiClient.StreamWithRetry(context.Background(), *result.StreamRequest)
+		if err != nil {
+			a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: "✗ " + err.Error()})
+			return nil
+		}
+
+		a.streaming = true
+		a.streamBuf.Reset()
+		a.streamCh = ch
+		a.generation = result.Generation
+		a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
+		return waitForStreamChunk(ch)
 	}
 
 	if result.SetProduct != nil {
@@ -812,6 +932,8 @@ func (a *App) applyCommandResult(result *CommandResult) {
 		}
 		_ = config.SaveContext(a.ctx)
 	}
+
+	return nil
 }
 
 func stubResult(msg string) *CommandResult {

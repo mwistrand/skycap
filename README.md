@@ -56,7 +56,7 @@ skycap version
 | `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
-| `/generate <prd\|spec\|...>` | Generate artifacts (planned) |
+| `/generate <type> [topic]` | Generate an artifact (see below) |
 | `/export <jira\|markdown>` | Export artifacts (planned) |
 | `/clear` | Clear the chat view |
 | `/help` | List available commands |
@@ -75,6 +75,24 @@ Free-form text in the TUI is sent to the Anthropic Messages API for an AI-guided
 For features, the AI also gathers a **motivating scenario** and **acceptance criteria**.
 
 Create a product or feature with `/product new` or `/feature new` to start an intake session automatically. You can also manage sessions with `/session start`, `/session checkpoint`, and `/session resume`.
+
+### Artifact generation
+
+Once intake is complete, generate artifacts with `/generate <type>`:
+
+| Type | Level | Description |
+|------|-------|-------------|
+| `prd` | Product | Product Requirements Document |
+| `competitive` | Product | Competitive landscape analysis |
+| `glossary` | Product | Domain terminology glossary |
+| `deep-dive <topic>` | Product or Feature | Deep-dive brief on a specific topic |
+| `research-brief` | Feature | Feature research brief |
+| `spec` | Feature | Feature specification |
+| `stories` | Feature | User stories with acceptance criteria |
+
+Product-level artifacts require completed product intake. Feature-level artifacts also require a completed feature intake and an active feature (`/feature open <slug>`).
+
+Generated files are written to the output directory configured in `.skycaprc` (defaults to `./docs/<product-slug>/`). Product artifacts are written as `product.<type>.md`; feature artifacts go under `features/<slug>/<type>.md`.
 
 ## Configuration
 
