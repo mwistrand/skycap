@@ -53,6 +53,8 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 		return stubResult("Generate commands coming in Phase 4.")
 	case "export":
 		return stubResult("Export commands coming in Phase 5.")
+	case "reset":
+		return a.handleResetCmd(ctx, args)
 	case "init":
 		return a.handleInitCmd(ctx, args)
 	case "help":
@@ -282,24 +284,34 @@ func (a *App) handleInitCmd(ctx context.Context, args []string) *CommandResult {
 		return &CommandResult{Err: err}
 	}
 	if existing != nil {
-		return &CommandResult{Err: fmt.Errorf("already initialized at %s", dir)}
+		// Allow re-init if the referenced product no longer exists (e.g., after reset).
+		p, _ := a.store.GetProduct(ctx, existing.Product)
+		if p != nil {
+			return &CommandResult{Err: fmt.Errorf("already initialized at %s", dir)}
+		}
 	}
 
-	var slug string
+	var name string
 	if len(args) > 0 {
-		slug = args[0]
+		name = strings.Join(args, " ")
 	} else if a.ctx != nil && a.ctx.ProductSlug != "" {
-		slug = a.ctx.ProductSlug
+		name = a.ctx.ProductSlug
 	} else {
-		return &CommandResult{Err: fmt.Errorf("usage: /init <slug> (or set an active product with /product open)")}
+		return &CommandResult{Err: fmt.Errorf("usage: /init <name> (or set an active product with /product open)")}
 	}
 
+	slug := toSlugSimple(name)
+
+	// Use existing product if one matches, otherwise create it.
 	p, err := a.store.GetProduct(ctx, slug)
 	if err != nil {
 		return &CommandResult{Err: err}
 	}
 	if p == nil {
-		return &CommandResult{Err: fmt.Errorf("product %q not found", slug)}
+		p, err = a.store.CreateProduct(ctx, slug, name, "")
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("create product: %w", err)}
+		}
 	}
 
 	cwd, err := os.Getwd()
@@ -320,7 +332,10 @@ func (a *App) handleInitCmd(ctx context.Context, args []string) *CommandResult {
 		return &CommandResult{Err: err}
 	}
 
-	return sysMsg(fmt.Sprintf("Created .skycaprc in %s, linked to product %s.", cwd, p.Name))
+	return &CommandResult{
+		ChatMessages: []ChatMessage{{Role: RoleSystem, Content: fmt.Sprintf("Created .skycaprc in %s, linked to product %s.", cwd, p.Name)}},
+		SetProduct:   &p.Slug,
+	}
 }
 
 // handleProductNew creates a product and starts intake.
@@ -537,15 +552,175 @@ func toSlugSimple(name string) string {
 	return strings.Trim(result.String(), "-")
 }
 
+// handleResetCmd handles /reset with confirmation via the "confirm" keyword.
+func (a *App) handleResetCmd(ctx context.Context, args []string) *CommandResult {
+	// Determine the target and whether this is a confirmed action.
+	confirmed := len(args) > 0 && args[len(args)-1] == "confirm"
+	target := args
+	if confirmed {
+		target = args[:len(args)-1]
+	}
+
+	switch len(target) {
+	case 0:
+		return a.resetAll(ctx, confirmed)
+	case 1:
+		return a.resetProduct(ctx, target[0], confirmed)
+	case 2:
+		return a.resetFeature(ctx, target[0], target[1], confirmed)
+	default:
+		return &CommandResult{Err: fmt.Errorf("usage: /reset [product] [feature] [confirm]")}
+	}
+}
+
+func (a *App) resetAll(ctx context.Context, confirmed bool) *CommandResult {
+	products, err := a.store.ListProducts(ctx)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if len(products) == 0 {
+		return sysMsg("Nothing to reset.")
+	}
+
+	if !confirmed {
+		return sysMsg(fmt.Sprintf(
+			"WARNING: This will permanently delete all %d product(s), sessions, and generated artifacts. "+
+				"Configuration files and project-level files are not affected.\n\n"+
+				"Type /reset confirm to proceed.",
+			len(products)))
+	}
+
+	files, _ := a.store.ListAllArtifactFiles(ctx)
+	if err := a.store.DeleteAll(ctx); err != nil {
+		return &CommandResult{Err: fmt.Errorf("reset: %w", err)}
+	}
+	removed := removeArtifactFiles(files)
+
+	a.session = nil
+	a.dbSession = nil
+	a.streamBuf.Reset()
+
+	empty := ""
+	result := &CommandResult{
+		ChatMessages: []ChatMessage{{Role: RoleSystem, Content: formatResetMsg("Deleted all data", removed)}},
+		SetProduct:   &empty,
+	}
+	return result
+}
+
+func (a *App) resetProduct(ctx context.Context, slug string, confirmed bool) *CommandResult {
+	p, err := a.store.GetProduct(ctx, slug)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if p == nil {
+		return &CommandResult{Err: fmt.Errorf("product %q not found", slug)}
+	}
+
+	if !confirmed {
+		return sysMsg(fmt.Sprintf(
+			"WARNING: This will permanently delete product %q and all its features, sessions, and generated artifacts. "+
+				"Configuration files and project-level files are not affected.\n\n"+
+				"Type /reset %s confirm to proceed.",
+			p.Name, slug))
+	}
+
+	files, _ := a.store.ListProductArtifactFiles(ctx, p.ID)
+	if err := a.store.DeleteProduct(ctx, slug); err != nil {
+		return &CommandResult{Err: fmt.Errorf("delete product: %w", err)}
+	}
+	removed := removeArtifactFiles(files)
+
+	// Clear session state if this was the active product.
+	if a.ctx != nil && a.ctx.ProductSlug == slug {
+		a.session = nil
+		a.dbSession = nil
+		a.streamBuf.Reset()
+
+		empty := ""
+		return &CommandResult{
+			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: formatResetMsg(fmt.Sprintf("Deleted product %q", p.Name), removed)}},
+			SetProduct:   &empty,
+		}
+	}
+
+	return sysMsg(formatResetMsg(fmt.Sprintf("Deleted product %q", p.Name), removed))
+}
+
+func (a *App) resetFeature(ctx context.Context, productSlug, featureSlug string, confirmed bool) *CommandResult {
+	p, err := a.store.GetProduct(ctx, productSlug)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if p == nil {
+		return &CommandResult{Err: fmt.Errorf("product %q not found", productSlug)}
+	}
+
+	f, err := a.store.GetFeature(ctx, p.ID, featureSlug)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if f == nil {
+		return &CommandResult{Err: fmt.Errorf("feature %q not found in product %q", featureSlug, productSlug)}
+	}
+
+	if !confirmed {
+		return sysMsg(fmt.Sprintf(
+			"WARNING: This will permanently delete feature %q and all its sessions and generated artifacts. "+
+				"Configuration files and project-level files are not affected.\n\n"+
+				"Type /reset %s %s confirm to proceed.",
+			f.Name, productSlug, featureSlug))
+	}
+
+	files, _ := a.store.ListFeatureArtifactFiles(ctx, f.ID)
+	if err := a.store.DeleteFeature(ctx, p.ID, featureSlug); err != nil {
+		return &CommandResult{Err: fmt.Errorf("delete feature: %w", err)}
+	}
+	removed := removeArtifactFiles(files)
+
+	// Clear feature context if this was the active feature.
+	if a.ctx != nil && a.ctx.FeatureSlug == featureSlug {
+		a.session = nil
+		a.dbSession = nil
+
+		empty := ""
+		return &CommandResult{
+			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: formatResetMsg(fmt.Sprintf("Deleted feature %q", f.Name), removed)}},
+			SetFeature:   &empty,
+		}
+	}
+
+	return sysMsg(formatResetMsg(fmt.Sprintf("Deleted feature %q", f.Name), removed))
+}
+
+func removeArtifactFiles(paths []string) int {
+	removed := 0
+	for _, p := range paths {
+		if err := os.Remove(p); err == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+func formatResetMsg(action string, filesRemoved int) string {
+	msg := action + "."
+	if filesRemoved > 0 {
+		msg += fmt.Sprintf(" Removed %d artifact file(s).", filesRemoved)
+	}
+	return msg
+}
+
 // handleHelpCmd shows help text.
 func (a *App) handleHelpCmd(args []string) *CommandResult {
 	help := `Available commands:
   /product <new|open|list|info>   Manage products
   /feature <new|open|list|info>   Manage features
   /session <start|checkpoint|resume|history|reset>
+  /reset [product] [feature]      Delete data (requires confirm)
   /generate <prd|competitive|glossary|spec|stories|deep-dive>
   /export <jira|markdown>
-  /init [slug]                    Link this directory to a product
+  /init <name>                    Link directory to a product (creates if needed)
   /status                         Show current context
   /clear                          Clear chat
   /exit                           Quit skycap

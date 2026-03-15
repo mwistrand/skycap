@@ -1,0 +1,152 @@
+package db
+
+import (
+	"context"
+	"fmt"
+)
+
+// DeleteProduct removes a product and all related data.
+func (s *SQLiteStore) DeleteProduct(ctx context.Context, slug string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var productID string
+	err = tx.QueryRowContext(ctx, "SELECT id FROM products WHERE slug = ?", slug).Scan(&productID)
+	if err != nil {
+		return fmt.Errorf("find product %q: %w", slug, err)
+	}
+
+	// Delete in reverse FK order.
+	deletes := []struct {
+		label string
+		query string
+	}{
+		{"jira issues", `DELETE FROM jira_issues WHERE artifact_id IN (SELECT id FROM artifacts WHERE product_id = ?)`},
+		{"artifacts", `DELETE FROM artifacts WHERE product_id = ?`},
+		{"checkpoints", `DELETE FROM checkpoints WHERE session_id IN (SELECT id FROM sessions WHERE product_id = ?)`},
+		{"sessions", `DELETE FROM sessions WHERE product_id = ?`},
+		{"features", `DELETE FROM features WHERE product_id = ?`},
+		{"product", `DELETE FROM products WHERE id = ?`},
+	}
+
+	for _, d := range deletes {
+		if _, err := tx.ExecContext(ctx, d.query, productID); err != nil {
+			return fmt.Errorf("delete %s: %w", d.label, err)
+		}
+	}
+
+	return tx.Commit()
+}
+
+// DeleteFeature removes a feature and all related data.
+func (s *SQLiteStore) DeleteFeature(ctx context.Context, productID, slug string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var featureID string
+	err = tx.QueryRowContext(ctx,
+		"SELECT id FROM features WHERE product_id = ? AND slug = ?",
+		productID, slug,
+	).Scan(&featureID)
+	if err != nil {
+		return fmt.Errorf("find feature %q: %w", slug, err)
+	}
+
+	deletes := []struct {
+		label string
+		query string
+	}{
+		{"jira issues", `DELETE FROM jira_issues WHERE artifact_id IN (SELECT id FROM artifacts WHERE feature_id = ?)`},
+		{"artifacts", `DELETE FROM artifacts WHERE feature_id = ?`},
+		{"checkpoints", `DELETE FROM checkpoints WHERE session_id IN (SELECT id FROM sessions WHERE feature_id = ?)`},
+		{"sessions", `DELETE FROM sessions WHERE feature_id = ?`},
+		{"feature", `DELETE FROM features WHERE id = ?`},
+	}
+
+	for _, d := range deletes {
+		if _, err := tx.ExecContext(ctx, d.query, featureID); err != nil {
+			return fmt.Errorf("delete %s: %w", d.label, err)
+		}
+	}
+
+	return tx.Commit()
+}
+
+// DeleteAll removes all data from the database.
+func (s *SQLiteStore) DeleteAll(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	tables := []string{
+		"jira_issues",
+		"artifacts",
+		"checkpoints",
+		"sessions",
+		"features",
+		"products",
+	}
+	for _, t := range tables {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t); err != nil {
+			return fmt.Errorf("delete from %s: %w", t, err)
+		}
+	}
+
+	return tx.Commit()
+}
+
+// ListProductArtifactFiles returns file paths for all artifacts under a product.
+func (s *SQLiteStore) ListProductArtifactFiles(ctx context.Context, productID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT file_path FROM artifacts WHERE product_id = ?", productID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanPaths(rows)
+}
+
+// ListFeatureArtifactFiles returns file paths for all artifacts under a feature.
+func (s *SQLiteStore) ListFeatureArtifactFiles(ctx context.Context, featureID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT file_path FROM artifacts WHERE feature_id = ?", featureID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanPaths(rows)
+}
+
+// ListAllArtifactFiles returns file paths for all artifacts in the database.
+func (s *SQLiteStore) ListAllArtifactFiles(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT file_path FROM artifacts")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanPaths(rows)
+}
+
+func scanPaths(rows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+}) ([]string, error) {
+	var paths []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		paths = append(paths, p)
+	}
+	return paths, rows.Err()
+}

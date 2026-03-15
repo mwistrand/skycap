@@ -30,6 +30,7 @@ func NewRootCmd() *cobra.Command {
 	root.AddCommand(newVersionCmd())
 	root.AddCommand(newInitCmd())
 	root.AddCommand(newSetupCmd())
+	root.AddCommand(newResetCmd())
 
 	return root
 }
@@ -94,9 +95,6 @@ func runInit(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if existing != nil {
-		return fmt.Errorf("already initialized at %s", dir)
-	}
 
 	dbPath, err := dbPath()
 	if err != nil {
@@ -113,6 +111,15 @@ func runInit(cmd *cobra.Command, args []string) error {
 	}
 
 	store := db.NewSQLiteStore(database)
+
+	// Allow re-init if the .skycaprc references a product that no longer exists.
+	if existing != nil {
+		p, _ := store.GetProduct(cmd.Context(), existing.Product)
+		if p != nil {
+			return fmt.Errorf("already initialized at %s", dir)
+		}
+		fmt.Printf("Previous product %q no longer exists. Re-initializing.\n", existing.Product)
+	}
 
 	products, err := store.ListProducts(cmd.Context())
 	if err != nil {

@@ -32,6 +32,14 @@ Initialize a project directory (creates `.skycaprc`):
 skycap init
 ```
 
+Reset data (with confirmation):
+
+```sh
+skycap reset                    # clear all data
+skycap reset my-product         # clear a specific product
+skycap reset my-product auth    # clear a specific feature
+```
+
 Print the version:
 
 ```sh
@@ -46,6 +54,7 @@ skycap version
 | `/product <new\|open\|list\|info>` | Manage products |
 | `/feature <new\|open\|list\|info>` | Manage features within a product |
 | `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
+| `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
 | `/generate <prd\|spec\|...>` | Generate artifacts (planned) |
 | `/export <jira\|markdown>` | Export artifacts (planned) |

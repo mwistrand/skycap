@@ -1,0 +1,195 @@
+package cmd
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/mwistrand/skycap/config"
+	"github.com/mwistrand/skycap/db"
+	"github.com/spf13/cobra"
+)
+
+func newResetCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "reset [product] [feature]",
+		Short: "Clear data from the database",
+		Long: `Remove data from the Skycap database.
+
+  skycap reset                  Clear all products, sessions, and artifacts
+  skycap reset <product>        Clear a specific product and its data
+  skycap reset <product> <feat> Clear a specific feature and its data
+
+This removes database records and generated artifact files.
+Configuration files and project-level files (.skycaprc) are not affected.`,
+		RunE: runReset,
+	}
+}
+
+func runReset(cmd *cobra.Command, args []string) error {
+	path, err := dbPath()
+	if err != nil {
+		return err
+	}
+	database, err := db.Open(path)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer database.Close()
+
+	if err := db.Migrate(database); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+
+	store := db.NewSQLiteStore(database)
+	ctx := context.Background()
+
+	switch len(args) {
+	case 0:
+		return resetAll(ctx, store)
+	case 1:
+		return resetProduct(ctx, store, args[0])
+	case 2:
+		return resetFeature(ctx, store, args[0], args[1])
+	default:
+		return fmt.Errorf("usage: skycap reset [product] [feature]")
+	}
+}
+
+func resetAll(ctx context.Context, store *db.SQLiteStore) error {
+	products, err := store.ListProducts(ctx)
+	if err != nil {
+		return err
+	}
+	if len(products) == 0 {
+		fmt.Println("Nothing to reset.")
+		return nil
+	}
+
+	fmt.Printf("This will permanently delete all %d product(s) and their data.\n", len(products))
+	if !confirmAction() {
+		fmt.Println("Aborted.")
+		return nil
+	}
+
+	files, _ := store.ListAllArtifactFiles(ctx)
+	if err := store.DeleteAll(ctx); err != nil {
+		return fmt.Errorf("reset: %w", err)
+	}
+
+	removed := removeFiles(files)
+
+	// Clear persisted context since it may reference deleted data.
+	config.SaveContext(&config.AppContext{})
+
+	fmt.Printf("Deleted all data.")
+	if removed > 0 {
+		fmt.Printf(" Removed %d artifact file(s).", removed)
+	}
+	fmt.Println()
+	return nil
+}
+
+func resetProduct(ctx context.Context, store *db.SQLiteStore, slug string) error {
+	p, err := store.GetProduct(ctx, slug)
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return fmt.Errorf("product %q not found", slug)
+	}
+
+	fmt.Printf("This will permanently delete product %q and all its data.\n", p.Name)
+	if !confirmAction() {
+		fmt.Println("Aborted.")
+		return nil
+	}
+
+	files, _ := store.ListProductArtifactFiles(ctx, p.ID)
+	if err := store.DeleteProduct(ctx, slug); err != nil {
+		return fmt.Errorf("delete product: %w", err)
+	}
+
+	removed := removeFiles(files)
+
+	// Clear context if the deleted product was the active one.
+	savedCtx, _ := config.ResolveContext()
+	if savedCtx != nil && savedCtx.ProductSlug == slug {
+		config.SaveContext(&config.AppContext{})
+	}
+
+	fmt.Printf("Deleted product %q.", p.Name)
+	if removed > 0 {
+		fmt.Printf(" Removed %d artifact file(s).", removed)
+	}
+	fmt.Println()
+	return nil
+}
+
+func resetFeature(ctx context.Context, store *db.SQLiteStore, productSlug, featureSlug string) error {
+	p, err := store.GetProduct(ctx, productSlug)
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return fmt.Errorf("product %q not found", productSlug)
+	}
+
+	f, err := store.GetFeature(ctx, p.ID, featureSlug)
+	if err != nil {
+		return err
+	}
+	if f == nil {
+		return fmt.Errorf("feature %q not found in product %q", featureSlug, productSlug)
+	}
+
+	fmt.Printf("This will permanently delete feature %q and all its data.\n", f.Name)
+	if !confirmAction() {
+		fmt.Println("Aborted.")
+		return nil
+	}
+
+	files, _ := store.ListFeatureArtifactFiles(ctx, f.ID)
+	if err := store.DeleteFeature(ctx, p.ID, featureSlug); err != nil {
+		return fmt.Errorf("delete feature: %w", err)
+	}
+
+	removed := removeFiles(files)
+
+	// Clear feature from context if it was the active one.
+	savedCtx, _ := config.ResolveContext()
+	if savedCtx != nil && savedCtx.FeatureSlug == featureSlug {
+		savedCtx.FeatureSlug = ""
+		savedCtx.SessionID = ""
+		config.SaveContext(savedCtx)
+	}
+
+	fmt.Printf("Deleted feature %q.", f.Name)
+	if removed > 0 {
+		fmt.Printf(" Removed %d artifact file(s).", removed)
+	}
+	fmt.Println()
+	return nil
+}
+
+func confirmAction() bool {
+	fmt.Print("Are you sure? (y/N): ")
+	reader := bufio.NewReader(os.Stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(strings.ToLower(line)) == "y"
+}
+
+func removeFiles(paths []string) int {
+	removed := 0
+	for _, p := range paths {
+		if err := os.Remove(p); err == nil {
+			removed++
+		}
+	}
+	return removed
+}

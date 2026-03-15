@@ -321,10 +321,9 @@ func TestInitWithExplicitSlug(t *testing.T) {
 func TestInitAlreadyInitialized(t *testing.T) {
 	app := newTestApp(t)
 
-	if _, err := app.store.CreateProduct(ctx(), "skycap", "Skycap", ""); err != nil {
+	if _, err := app.store.CreateProduct(ctx(), "existing", "Existing", ""); err != nil {
 		t.Fatalf("CreateProduct: %v", err)
 	}
-	app.ctx.ProductSlug = "skycap"
 
 	dir := t.TempDir()
 	if err := os.Chdir(dir); err != nil {
@@ -341,6 +340,39 @@ func TestInitAlreadyInitialized(t *testing.T) {
 	}
 }
 
+func TestInitAfterReset(t *testing.T) {
+	app := newTestApp(t)
+
+	dir := t.TempDir()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("Chdir: %v", err)
+	}
+
+	// Write a .skycaprc referencing a product that doesn't exist (simulates post-reset).
+	if err := config.WriteProjectConfig(dir, &config.ProjectConfig{Product: "deleted-product"}); err != nil {
+		t.Fatalf("WriteProjectConfig: %v", err)
+	}
+
+	// Create a new product to init with.
+	app.store.CreateProduct(ctx(), "newapp", "New App", "")
+
+	result, _ := app.tryDispatchCommand("/init newapp")
+	if result.Err != nil {
+		t.Fatalf("expected re-init to succeed after reset, got: %v", result.Err)
+	}
+
+	cfg, _, err := config.FindProjectConfig(dir)
+	if err != nil {
+		t.Fatalf("FindProjectConfig: %v", err)
+	}
+	if cfg == nil {
+		t.Fatal("expected .skycaprc to exist")
+	}
+	if cfg.Product != "newapp" {
+		t.Errorf("Product = %q, want %q", cfg.Product, "newapp")
+	}
+}
+
 func TestInitNoProduct(t *testing.T) {
 	app := newTestApp(t)
 
@@ -350,7 +382,7 @@ func TestInitNoProduct(t *testing.T) {
 	}
 }
 
-func TestInitProductNotFound(t *testing.T) {
+func TestInitCreatesProduct(t *testing.T) {
 	app := newTestApp(t)
 
 	dir := t.TempDir()
@@ -358,9 +390,35 @@ func TestInitProductNotFound(t *testing.T) {
 		t.Fatalf("Chdir: %v", err)
 	}
 
-	result, _ := app.tryDispatchCommand("/init nonexistent")
-	if result.Err == nil {
-		t.Fatal("expected error for nonexistent product")
+	result, _ := app.tryDispatchCommand("/init My New App")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+
+	// Product should be created with the slugified name.
+	p, err := app.store.GetProduct(ctx(), "my-new-app")
+	if err != nil {
+		t.Fatalf("GetProduct: %v", err)
+	}
+	if p == nil {
+		t.Fatal("expected product to be auto-created")
+	}
+	if p.Name != "My New App" {
+		t.Errorf("Name = %q, want %q", p.Name, "My New App")
+	}
+
+	// .skycaprc should reference the slug.
+	cfg, _, err := config.FindProjectConfig(dir)
+	if err != nil {
+		t.Fatalf("FindProjectConfig: %v", err)
+	}
+	if cfg.Product != "my-new-app" {
+		t.Errorf("Product = %q, want %q", cfg.Product, "my-new-app")
+	}
+
+	// Context should be set.
+	if result.SetProduct == nil || *result.SetProduct != "my-new-app" {
+		t.Error("expected product context to be set")
 	}
 }
 
@@ -532,6 +590,165 @@ func TestSessionCheckpointWithoutSession(t *testing.T) {
 	result, _ := app.tryDispatchCommand("/session checkpoint")
 	if result.Err == nil {
 		t.Fatal("expected error when no active session")
+	}
+}
+
+func TestResetAllRequiresConfirm(t *testing.T) {
+	app := newTestApp(t)
+	app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+
+	result, _ := app.tryDispatchCommand("/reset")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	msg := result.ChatMessages[0].Content
+	if !strings.Contains(msg, "WARNING") {
+		t.Errorf("expected warning, got: %q", msg)
+	}
+	if !strings.Contains(msg, "/reset confirm") {
+		t.Errorf("expected confirm instruction, got: %q", msg)
+	}
+
+	// Data should still exist.
+	products, _ := app.store.ListProducts(ctx())
+	if len(products) != 1 {
+		t.Errorf("products = %d, want 1 (should not delete without confirm)", len(products))
+	}
+}
+
+func TestResetAllConfirmed(t *testing.T) {
+	app := newTestApp(t)
+	app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.store.CreateProduct(ctx(), "other", "Other", "")
+	app.ctx.ProductSlug = "skycap"
+
+	result, _ := app.tryDispatchCommand("/reset confirm")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "Deleted all data") {
+		t.Errorf("unexpected message: %q", result.ChatMessages[0].Content)
+	}
+
+	products, _ := app.store.ListProducts(ctx())
+	if len(products) != 0 {
+		t.Errorf("products = %d, want 0", len(products))
+	}
+
+	// Context should be cleared.
+	if result.SetProduct == nil || *result.SetProduct != "" {
+		t.Error("expected product context to be cleared")
+	}
+}
+
+func TestResetProductRequiresConfirm(t *testing.T) {
+	app := newTestApp(t)
+	app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+
+	result, _ := app.tryDispatchCommand("/reset skycap")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	msg := result.ChatMessages[0].Content
+	if !strings.Contains(msg, "WARNING") {
+		t.Errorf("expected warning, got: %q", msg)
+	}
+	if !strings.Contains(msg, "/reset skycap confirm") {
+		t.Errorf("expected confirm instruction, got: %q", msg)
+	}
+}
+
+func TestResetProductConfirmed(t *testing.T) {
+	app := newTestApp(t)
+	app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.store.CreateProduct(ctx(), "other", "Other", "")
+	app.ctx.ProductSlug = "skycap"
+
+	result, _ := app.tryDispatchCommand("/reset skycap confirm")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "Deleted product") {
+		t.Errorf("unexpected message: %q", result.ChatMessages[0].Content)
+	}
+
+	// Skycap deleted, Other still exists.
+	products, _ := app.store.ListProducts(ctx())
+	if len(products) != 1 {
+		t.Fatalf("products = %d, want 1", len(products))
+	}
+	if products[0].Slug != "other" {
+		t.Errorf("remaining = %q, want %q", products[0].Slug, "other")
+	}
+}
+
+func TestResetProductNotFound(t *testing.T) {
+	app := newTestApp(t)
+
+	result, _ := app.tryDispatchCommand("/reset nonexistent confirm")
+	if result.Err == nil {
+		t.Fatal("expected error for nonexistent product")
+	}
+}
+
+func TestResetFeatureRequiresConfirm(t *testing.T) {
+	app := newTestApp(t)
+	p, _ := app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.store.CreateFeature(ctx(), p.ID, "auth", "Auth", "")
+
+	result, _ := app.tryDispatchCommand("/reset skycap auth")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	msg := result.ChatMessages[0].Content
+	if !strings.Contains(msg, "WARNING") {
+		t.Errorf("expected warning, got: %q", msg)
+	}
+	if !strings.Contains(msg, "/reset skycap auth confirm") {
+		t.Errorf("expected confirm instruction, got: %q", msg)
+	}
+}
+
+func TestResetFeatureConfirmed(t *testing.T) {
+	app := newTestApp(t)
+	p, _ := app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.store.CreateFeature(ctx(), p.ID, "auth", "Auth", "")
+	app.ctx.ProductSlug = "skycap"
+	app.ctx.FeatureSlug = "auth"
+
+	result, _ := app.tryDispatchCommand("/reset skycap auth confirm")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "Deleted feature") {
+		t.Errorf("unexpected message: %q", result.ChatMessages[0].Content)
+	}
+
+	// Feature deleted, product still exists.
+	prod, _ := app.store.GetProduct(ctx(), "skycap")
+	if prod == nil {
+		t.Error("expected product to still exist")
+	}
+	features, _ := app.store.ListFeatures(ctx(), p.ID)
+	if len(features) != 0 {
+		t.Errorf("features = %d, want 0", len(features))
+	}
+
+	// Feature context should be cleared.
+	if result.SetFeature == nil || *result.SetFeature != "" {
+		t.Error("expected feature context to be cleared")
+	}
+}
+
+func TestResetEmptyDatabase(t *testing.T) {
+	app := newTestApp(t)
+
+	result, _ := app.tryDispatchCommand("/reset")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "Nothing to reset") {
+		t.Errorf("unexpected message: %q", result.ChatMessages[0].Content)
 	}
 }
 

@@ -39,4 +39,17 @@ type Store interface {
 	RecordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string) (*Artifact, error)
 	// ListArtifacts returns artifacts for a product, optionally filtered by feature.
 	ListArtifacts(ctx context.Context, productID string, featureID *string) ([]Artifact, error)
+
+	// DeleteProduct removes a product and all related data (features, sessions, checkpoints, artifacts).
+	DeleteProduct(ctx context.Context, slug string) error
+	// DeleteFeature removes a feature and all related data (sessions, checkpoints, artifacts).
+	DeleteFeature(ctx context.Context, productID, slug string) error
+	// DeleteAll removes all data from the database.
+	DeleteAll(ctx context.Context) error
+	// ListProductArtifactFiles returns file paths for all artifacts under a product.
+	ListProductArtifactFiles(ctx context.Context, productID string) ([]string, error)
+	// ListFeatureArtifactFiles returns file paths for all artifacts under a feature.
+	ListFeatureArtifactFiles(ctx context.Context, featureID string) ([]string, error)
+	// ListAllArtifactFiles returns file paths for all artifacts in the database.
+	ListAllArtifactFiles(ctx context.Context) ([]string, error)
 }
