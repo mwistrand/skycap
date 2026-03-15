@@ -11,6 +11,7 @@ import (
 // GlobalConfig represents the global skycap configuration file.
 type GlobalConfig struct {
 	Anthropic    AnthropicConfig    `toml:"anthropic"`
+	OpenAI       OpenAIConfig       `toml:"openai"`
 	Defaults     DefaultsConfig     `toml:"defaults"`
 	Integrations IntegrationsConfig `toml:"integrations"`
 
@@ -23,8 +24,14 @@ type AnthropicConfig struct {
 	APIKey string `toml:"api_key"`
 }
 
+// OpenAIConfig holds OpenAI API credentials.
+type OpenAIConfig struct {
+	APIKey string `toml:"api_key"`
+}
+
 // DefaultsConfig holds default preferences for new projects.
 type DefaultsConfig struct {
+	Provider  string `toml:"provider"`
 	Model     string `toml:"model"`
 	OutputDir string `toml:"output_dir"`
 }
@@ -100,6 +107,7 @@ func loadGlobalFrom(dir string) (*GlobalConfig, error) {
 
 	cfg := &GlobalConfig{
 		Defaults: DefaultsConfig{
+			Provider:  "anthropic",
 			Model:     "claude-opus-4-6",
 			OutputDir: "~/Documents/skycap",
 		},
@@ -140,11 +148,32 @@ func (c *GlobalConfig) Save() error {
 	return nil
 }
 
-// ResolveAPIKey returns the API key, preferring the environment variable
+// ResolveProvider returns the configured AI provider ("anthropic" or "openai").
+// Defaults to "anthropic" if not set.
+func (c *GlobalConfig) ResolveProvider() string {
+	if p := os.Getenv("SKYCAP_PROVIDER"); p != "" {
+		return p
+	}
+	if c.Defaults.Provider != "" {
+		return c.Defaults.Provider
+	}
+	return "anthropic"
+}
+
+// ResolveAPIKey returns the Anthropic API key, preferring the environment variable
 // SKYCAP_ANTHROPIC_API_KEY over the config file value.
 func (c *GlobalConfig) ResolveAPIKey() string {
 	if key := os.Getenv("SKYCAP_ANTHROPIC_API_KEY"); key != "" {
 		return key
 	}
 	return c.Anthropic.APIKey
+}
+
+// ResolveOpenAIAPIKey returns the OpenAI API key, preferring the environment variable
+// SKYCAP_OPENAI_API_KEY over the config file value.
+func (c *GlobalConfig) ResolveOpenAIAPIKey() string {
+	if key := os.Getenv("SKYCAP_OPENAI_API_KEY"); key != "" {
+		return key
+	}
+	return c.OpenAI.APIKey
 }

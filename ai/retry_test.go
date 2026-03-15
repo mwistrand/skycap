@@ -33,7 +33,7 @@ func TestRetrySucceedsAfterTransientErrors(t *testing.T) {
 	client.baseURL = server.URL
 
 	cfg := RetryConfig{MaxAttempts: 3, BaseDelay: 10 * time.Millisecond}
-	ch, err := client.streamWithRetry(context.Background(), CompletionRequest{
+	ch, err := streamWithRetryGeneric(context.Background(), client, CompletionRequest{
 		MaxTokens: 100,
 		Messages:  []Message{{Role: "user", Content: "hi"}},
 	}, cfg)
@@ -71,7 +71,7 @@ func TestRetryExhausted(t *testing.T) {
 	client.baseURL = server.URL
 
 	cfg := RetryConfig{MaxAttempts: 3, BaseDelay: 10 * time.Millisecond}
-	_, err := client.streamWithRetry(context.Background(), CompletionRequest{
+	_, err := streamWithRetryGeneric(context.Background(), client, CompletionRequest{
 		MaxTokens: 100,
 		Messages:  []Message{{Role: "user", Content: "hi"}},
 	}, cfg)
@@ -99,7 +99,7 @@ func TestRetryNoRetryOn401(t *testing.T) {
 	client.baseURL = server.URL
 
 	cfg := RetryConfig{MaxAttempts: 3, BaseDelay: 10 * time.Millisecond}
-	_, err := client.streamWithRetry(context.Background(), CompletionRequest{
+	_, err := streamWithRetryGeneric(context.Background(), client, CompletionRequest{
 		MaxTokens: 100,
 		Messages:  []Message{{Role: "user", Content: "hi"}},
 	}, cfg)
@@ -127,7 +127,7 @@ func TestRetryNoRetryOn400(t *testing.T) {
 	client.baseURL = server.URL
 
 	cfg := RetryConfig{MaxAttempts: 3, BaseDelay: 10 * time.Millisecond}
-	_, err := client.streamWithRetry(context.Background(), CompletionRequest{
+	_, err := streamWithRetryGeneric(context.Background(), client, CompletionRequest{
 		MaxTokens: 100,
 		Messages:  []Message{{Role: "user", Content: "hi"}},
 	}, cfg)

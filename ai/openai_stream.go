@@ -1,0 +1,72 @@
+package ai
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+)
+
+// Stream sends a streaming request to the OpenAI API and returns a channel of parsed chunks.
+func (c *OpenAIClient) Stream(ctx context.Context, req CompletionRequest) (<-chan StreamChunk, error) {
+	req.Stream = true
+
+	oaiReq := c.toOpenAIRequest(req)
+	oaiReq.StreamOptions = &openAIStreamOptions{IncludeUsage: true}
+
+	body, err := json.Marshal(oaiReq)
+	if err != nil {
+		return nil, fmt.Errorf("marshal request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", c.baseURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+	c.setHeaders(httpReq)
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("send request: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		return nil, parseOpenAIError(resp)
+	}
+
+	ch := make(chan StreamChunk, 64)
+
+	go func() {
+		defer close(ch)
+		defer resp.Body.Close()
+
+		parser := NewOpenAISSEParser()
+		scanner := bufio.NewScanner(resp.Body)
+
+		for scanner.Scan() {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+
+			line := scanner.Text()
+			chunks, done := parser.Parse(line)
+			for _, chunk := range chunks {
+				ch <- chunk
+			}
+			if done {
+				return
+			}
+		}
+	}()
+
+	return ch, nil
+}
+
+// StreamWithRetry wraps Stream with exponential backoff for retryable errors.
+func (c *OpenAIClient) StreamWithRetry(ctx context.Context, req CompletionRequest) (<-chan StreamChunk, error) {
+	return streamWithRetryGeneric(ctx, c, req, DefaultRetryConfig)
+}

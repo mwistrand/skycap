@@ -27,7 +27,7 @@ type App struct {
 	hintBar    HintBar
 
 	// AI state.
-	aiClient     *ai.Client
+	aiClient     ai.Provider
 	session      *ai.ConversationSession
 	dbSession    *db.Session            // current DB session record
 	streaming    bool                   // true while streaming an AI response
@@ -61,14 +61,10 @@ func NewApp(
 		}
 	}
 
-	// Create AI client if API key is available.
-	var aiClient *ai.Client
+	// Create AI client based on configured provider.
+	var aiClient ai.Provider
 	if globalCfg != nil {
-		apiKey := globalCfg.ResolveAPIKey()
-		if apiKey != "" {
-			model := globalCfg.Defaults.Model
-			aiClient = ai.NewClient(apiKey, model)
-		}
+		aiClient = newAIProvider(globalCfg)
 	}
 
 	streamCtx, streamCancel := context.WithCancel(context.Background())
@@ -209,7 +205,7 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 	if a.aiClient == nil {
 		a.chatView.AddMessage(ChatMessage{
 			Role:    RoleSystem,
-			Content: "✗ No API key configured. Run 'skycap setup' or set SKYCAP_ANTHROPIC_API_KEY.",
+			Content: "✗ No API key configured. Run 'skycap setup' or set SKYCAP_ANTHROPIC_API_KEY / SKYCAP_OPENAI_API_KEY.",
 		})
 		return a, nil
 	}
@@ -453,6 +449,28 @@ func (a *App) layout() {
 	a.chatView.SetSize(a.width, chatHeight)
 	a.prompt.SetWidth(a.width - 2) // -2 for left padding in View
 	a.hintBar.SetWidth(a.width)
+}
+
+// newAIProvider creates an AI provider based on the global config.
+// Returns nil if no API key is available for the configured provider.
+func newAIProvider(cfg *config.GlobalConfig) ai.Provider {
+	provider := cfg.ResolveProvider()
+	model := cfg.Defaults.Model
+
+	switch provider {
+	case "openai":
+		apiKey := cfg.ResolveOpenAIAPIKey()
+		if apiKey == "" {
+			return nil
+		}
+		return ai.NewOpenAIClient(apiKey, model)
+	default: // "anthropic"
+		apiKey := cfg.ResolveAPIKey()
+		if apiKey == "" {
+			return nil
+		}
+		return ai.NewClient(apiKey, model)
+	}
 }
 
 // renderLogo returns a stylized ASCII logo for the title bar.

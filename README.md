@@ -64,7 +64,7 @@ skycap version
 
 ### AI-guided intake
 
-Free-form text in the TUI is sent to the Anthropic Messages API for an AI-guided intake conversation. The AI asks structured questions to fill in these fields for each product:
+Free-form text in the TUI is sent to the configured AI provider (Anthropic or OpenAI) for an AI-guided intake conversation. The AI asks structured questions to fill in these fields for each product:
 
 - **Problem statement** - what problem does this solve
 - **Target user** - who exactly is the user
@@ -113,12 +113,16 @@ Run `skycap setup` to create the config interactively, or edit the file directly
 | Custom | `$XDG_CONFIG_HOME/skycap/config.toml` |
 
 ```toml
+[defaults]
+provider = "anthropic"            # "anthropic" or "openai"
+model = "claude-opus-4-6"         # default model for the chosen provider
+output_dir = "~/Documents/skycap" # default output directory
+
 [anthropic]
 api_key = "sk-ant-..."
 
-[defaults]
-model = "claude-opus-4-6"       # default model
-output_dir = "~/Documents/skycap" # default output directory
+[openai]
+api_key = "sk-..."
 
 [integrations.jira]
 base_url = "https://myorg.atlassian.net"
@@ -126,7 +130,15 @@ email = "you@example.com"
 api_token = "your-jira-api-token"
 ```
 
-The API key can also be set via the `SKYCAP_ANTHROPIC_API_KEY` environment variable, which takes precedence over the config file.
+#### Environment variables
+
+These environment variables take precedence over config file values:
+
+| Variable | Description |
+|----------|-------------|
+| `SKYCAP_PROVIDER` | AI provider (`anthropic` or `openai`) |
+| `SKYCAP_ANTHROPIC_API_KEY` | Anthropic API key |
+| `SKYCAP_OPENAI_API_KEY` | OpenAI API key |
 
 ### Project config: `.skycaprc`
 

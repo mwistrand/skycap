@@ -103,6 +103,75 @@ func TestJiraConfigRoundTrip(t *testing.T) {
 	}
 }
 
+func TestResolveProviderDefault(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+
+	if got := cfg.ResolveProvider(); got != "anthropic" {
+		t.Errorf("ResolveProvider = %q, want anthropic", got)
+	}
+}
+
+func TestResolveProviderFromConfig(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Defaults.Provider = "openai"
+
+	if got := cfg.ResolveProvider(); got != "openai" {
+		t.Errorf("ResolveProvider = %q, want openai", got)
+	}
+}
+
+func TestResolveProviderEnvVar(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Defaults.Provider = "anthropic"
+
+	t.Setenv("SKYCAP_PROVIDER", "openai")
+	if got := cfg.ResolveProvider(); got != "openai" {
+		t.Errorf("ResolveProvider = %q, want openai (env var should take precedence)", got)
+	}
+}
+
+func TestResolveOpenAIAPIKey(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.OpenAI.APIKey = "sk-from-file"
+
+	if got := cfg.ResolveOpenAIAPIKey(); got != "sk-from-file" {
+		t.Errorf("ResolveOpenAIAPIKey = %q, want sk-from-file", got)
+	}
+
+	t.Setenv("SKYCAP_OPENAI_API_KEY", "sk-from-env")
+	if got := cfg.ResolveOpenAIAPIKey(); got != "sk-from-env" {
+		t.Errorf("ResolveOpenAIAPIKey = %q, want sk-from-env", got)
+	}
+}
+
+func TestOpenAIConfigRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Defaults.Provider = "openai"
+	cfg.Defaults.Model = "gpt-4o"
+	cfg.OpenAI.APIKey = "sk-test-openai"
+
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	loaded, err := loadGlobalFrom(dir)
+	if err != nil {
+		t.Fatalf("loadGlobalFrom: %v", err)
+	}
+
+	if loaded.Defaults.Provider != "openai" {
+		t.Errorf("Provider = %q, want openai", loaded.Defaults.Provider)
+	}
+	if loaded.OpenAI.APIKey != "sk-test-openai" {
+		t.Errorf("OpenAI.APIKey = %q, want sk-test-openai", loaded.OpenAI.APIKey)
+	}
+}
+
 func TestResolveAPIKeyFallsBackToFile(t *testing.T) {
 	dir := t.TempDir()
 

@@ -16,6 +16,9 @@ const (
 	AnthropicVersion = "2023-06-01"
 )
 
+// Compile-time check that Client satisfies Provider.
+var _ Provider = (*Client)(nil)
+
 // Client wraps the Anthropic Messages API.
 type Client struct {
 	apiKey     string

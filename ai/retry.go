@@ -18,23 +18,29 @@ var DefaultRetryConfig = RetryConfig{
 	BaseDelay:   1 * time.Second,
 }
 
+// retryable is implemented by API error types that know whether they can be retried.
+type retryable interface {
+	IsRetryable() bool
+}
+
 // StreamWithRetry wraps Stream with exponential backoff for retryable errors.
 // Retries on 429 and 5xx; fails immediately on 400, 401, and other non-retryable errors.
 func (c *Client) StreamWithRetry(ctx context.Context, req CompletionRequest) (<-chan StreamChunk, error) {
-	return c.streamWithRetry(ctx, req, DefaultRetryConfig)
+	return streamWithRetryGeneric(ctx, c, req, DefaultRetryConfig)
 }
 
-func (c *Client) streamWithRetry(ctx context.Context, req CompletionRequest, cfg RetryConfig) (<-chan StreamChunk, error) {
+// streamWithRetryGeneric implements retry logic for any Provider.
+func streamWithRetryGeneric(ctx context.Context, p Provider, req CompletionRequest, cfg RetryConfig) (<-chan StreamChunk, error) {
 	var lastErr error
 
 	for attempt := range cfg.MaxAttempts {
-		ch, err := c.Stream(ctx, req)
+		ch, err := p.Stream(ctx, req)
 		if err == nil {
 			return ch, nil
 		}
 
-		var apiErr *APIError
-		if errors.As(err, &apiErr) && !apiErr.IsRetryable() {
+		var r retryable
+		if errors.As(err, &r) && !r.IsRetryable() {
 			return nil, err
 		}
 
