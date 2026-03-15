@@ -47,11 +47,11 @@ func TestLayoutPromptWidth(t *testing.T) {
 	app.height = 30
 	app.layout()
 
-	// SetWidth sets p.width = width - 2, then updatePrompt subtracts
-	// the sigil width. With no product, sigil is "› " (2 chars).
-	// So input.Width = (100 - 2) - 2 - 2 = 94.
-	want := 94
-	if app.prompt.input.Width != want {
-		t.Errorf("prompt width = %d, want %d", app.prompt.input.Width, want)
+	// SetWidth(98) is called (width - 2 for left padding).
+	// textarea.SetWidth accounts for the prompt width internally.
+	// With no product, sigil is "› " (2 chars), so text width = 98 - 2 = 96.
+	want := 96
+	if got := app.prompt.input.Width(); got != want {
+		t.Errorf("prompt width = %d, want %d", got, want)
 	}
 }

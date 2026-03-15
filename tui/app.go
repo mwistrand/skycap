@@ -31,7 +31,7 @@ type App struct {
 	session      *ai.ConversationSession
 	dbSession    *db.Session            // current DB session record
 	streaming    bool                   // true while streaming an AI response
-	streamBuf    strings.Builder        // accumulates the current AI response
+	streamBuf    *strings.Builder       // accumulates the current AI response
 	streamCh     <-chan ai.StreamChunk  // active stream channel
 	streamCtx    context.Context        // cancellable context for in-flight streams
 	streamCancel context.CancelFunc     // cancels streamCtx
@@ -79,6 +79,7 @@ func NewApp(
 		prompt:       prompt,
 		hintBar:      hintBar,
 		aiClient:     aiClient,
+		streamBuf:    &strings.Builder{},
 		streamCtx:    streamCtx,
 		streamCancel: streamCancel,
 	}
@@ -123,9 +124,14 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Delegate to sub-models.
 	var cmd tea.Cmd
 
+	prevH := a.prompt.Height()
 	p, cmd := a.prompt.Update(msg)
 	a.prompt = *p
 	cmds = append(cmds, cmd)
+
+	if a.ready && a.prompt.Height() != prevH {
+		a.layout()
+	}
 
 	cv, cmd := a.chatView.Update(msg)
 	a.chatView = *cv
@@ -437,17 +443,22 @@ func (a *App) ensureSession() {
 	}
 }
 
+// layout recalculates sub-component sizes based on the current terminal dimensions.
 func (a *App) layout() {
-	// title(1) + context(1) + headerSep(1) + promptSep(1) + prompt(1) + hints(1) = 6
-	const chromeHeight = 6
-	chatHeight := a.height - chromeHeight
+	// title(1) + context(1) + headerSep(1) + promptSep(1) + hints(1) = 5
+	const fixedChrome = 5
+
+	a.prompt.SetMaxHeight(a.height / 2)
+	a.prompt.SetWidth(a.width - 2) // -2 for left padding in View
+
+	promptHeight := a.prompt.Height()
+	chatHeight := a.height - fixedChrome - promptHeight
 	if chatHeight < 1 {
 		chatHeight = 1
 	}
 
 	a.contextBar.SetWidth(a.width)
 	a.chatView.SetSize(a.width, chatHeight)
-	a.prompt.SetWidth(a.width - 2) // -2 for left padding in View
 	a.hintBar.SetWidth(a.width)
 }
 

@@ -27,9 +27,9 @@ func (h *HintBar) SetWidth(w int) {
 func (h *HintBar) View() string {
 	var hints []string
 	if h.inFeatureMode {
-		hints = []string{"/feature", "/generate", "/session", "/product", "/status", "/help"}
+		hints = []string{"Alt+Enter newline", "/feature", "/generate", "/session", "/product", "/status", "/help"}
 	} else {
-		hints = []string{"/product", "/feature", "/generate", "/session", "/status", "/help"}
+		hints = []string{"Alt+Enter newline", "/product", "/feature", "/generate", "/session", "/status", "/help"}
 	}
 
 	var styled []string

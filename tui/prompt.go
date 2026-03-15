@@ -3,32 +3,50 @@ package tui
 import (
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
 
-// PromptInput is the text input at the bottom of the TUI.
+// PromptInput is the multi-line text input at the bottom of the TUI.
 type PromptInput struct {
-	input       textinput.Model
+	input       textarea.Model
 	productName string
 	featureName string
 	width       int
+	maxHeight   int
+	promptWidth int // visual width of the current sigil
 }
 
 // NewPromptInput creates a focused prompt ready for input.
 func NewPromptInput() PromptInput {
-	ti := textinput.New()
-	ti.Focus()
-	ti.CharLimit = 4096
-	ti.Width = 80
+	ta := textarea.New()
+	ta.Focus()
+	ta.CharLimit = 4096
+	ta.ShowLineNumbers = false
+	ta.EndOfBufferCharacter = ' '
+	ta.SetHeight(1)
+	ta.SetWidth(80)
+	ta.Placeholder = ""
+
+	// Enter submits; Alt+Enter inserts a newline.
+	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("alt+enter"))
 
 	bgStyle := lipgloss.NewStyle().Background(ColorBgMain)
-	ti.TextStyle = bgStyle.Foreground(ColorTextPrim)
-	ti.PlaceholderStyle = bgStyle.Foreground(ColorTextMuted)
-	ti.Cursor.Style = bgStyle
+	style := textarea.Style{
+		Base:        bgStyle,
+		Text:        bgStyle.Foreground(ColorTextPrim),
+		Placeholder: bgStyle.Foreground(ColorTextMuted),
+		CursorLine:  bgStyle.Foreground(ColorTextPrim),
+		Prompt:      bgStyle,
+		EndOfBuffer: bgStyle,
+		LineNumber:  bgStyle,
+	}
+	ta.FocusedStyle = style
+	ta.BlurredStyle = style
 
-	return PromptInput{input: ti}
+	return PromptInput{input: ta, maxHeight: 10}
 }
 
 // SetProduct updates the product context shown in the sigil.
@@ -56,6 +74,19 @@ func (p *PromptInput) SetWidth(w int) {
 	p.updatePrompt()
 }
 
+// SetMaxHeight sets the maximum prompt height (in lines).
+func (p *PromptInput) SetMaxHeight(h int) {
+	if h < 1 {
+		h = 1
+	}
+	p.maxHeight = h
+}
+
+// Height returns the current rendered height of the prompt in lines.
+func (p *PromptInput) Height() int {
+	return p.input.Height()
+}
+
 // Update handles key events. Returns a SubmitMsg on Enter.
 func (p *PromptInput) Update(msg tea.Msg) (*PromptInput, tea.Cmd) {
 	if keyMsg, ok := msg.(tea.KeyMsg); ok {
@@ -64,17 +95,19 @@ func (p *PromptInput) Update(msg tea.Msg) (*PromptInput, tea.Cmd) {
 			if text == "" {
 				return p, nil
 			}
-			p.input.SetValue("")
+			p.input.Reset()
+			p.resizeToContent()
 			return p, func() tea.Msg { return SubmitMsg{Text: text} }
 		}
 	}
 
 	var cmd tea.Cmd
 	p.input, cmd = p.input.Update(msg)
+	p.resizeToContent()
 	return p, cmd
 }
 
-// View renders the prompt sigil + input.
+// View renders the prompt.
 func (p *PromptInput) View() string {
 	return p.input.View()
 }
@@ -84,25 +117,70 @@ func (p *PromptInput) Focus() {
 	p.input.Focus()
 }
 
-func (p *PromptInput) updatePrompt() {
-	promptWidth := 0
-	if p.featureName != "" {
-		sigil := "◈ " + p.productName + " › " + p.featureName + " › "
-		p.input.Prompt = StyleFeatureAccentText.Render(sigil)
-		promptWidth = len(sigil)
-	} else if p.productName != "" {
-		sigil := "◆ " + p.productName + " › "
-		p.input.Prompt = StyleProductAccentText.Render(sigil)
-		promptWidth = len(sigil)
-	} else {
-		p.input.Prompt = StyleDimText.Render("› ")
-		promptWidth = 2
+// resizeToContent adjusts the textarea height to fit content, capped at maxHeight.
+func (p *PromptInput) resizeToContent() {
+	lines := p.contentLines()
+	if lines > p.maxHeight {
+		lines = p.maxHeight
+	}
+	p.input.SetHeight(lines)
+}
+
+// contentLines returns the number of visual lines the content occupies,
+// accounting for soft wraps.
+func (p *PromptInput) contentLines() int {
+	val := p.input.Value()
+	if val == "" {
+		return 1
 	}
 
-	// Set the input width to fill the available space minus the prompt.
-	if p.width > promptWidth+2 {
-		p.input.Width = p.width - promptWidth - 2
+	w := p.input.Width()
+	if w <= 0 {
+		return 1
 	}
+
+	total := 0
+	for _, line := range strings.Split(val, "\n") {
+		vw := lipgloss.Width(line)
+		if vw <= w {
+			total++
+		} else {
+			total += (vw + w - 1) / w
+		}
+	}
+	return total
+}
+
+func (p *PromptInput) updatePrompt() {
+	var sigil string
+	var sigilStyle lipgloss.Style
+
+	if p.featureName != "" {
+		sigil = "◈ " + p.productName + " › " + p.featureName + " › "
+		sigilStyle = StyleFeatureAccentText
+	} else if p.productName != "" {
+		sigil = "◆ " + p.productName + " › "
+		sigilStyle = StyleProductAccentText
+	} else {
+		sigil = "› "
+		sigilStyle = StyleDimText
+	}
+
+	p.promptWidth = lipgloss.Width(sigil)
+	continuationIndent := strings.Repeat(" ", p.promptWidth)
+
+	p.input.SetPromptFunc(p.promptWidth, func(lineIdx int) string {
+		if lineIdx == 0 {
+			return sigilStyle.Render(sigil)
+		}
+		return continuationIndent
+	})
+
+	// SetWidth must be called after SetPromptFunc so it accounts for the prompt width.
+	if p.width > 0 {
+		p.input.SetWidth(p.width)
+	}
+	p.resizeToContent()
 }
 
 var (
