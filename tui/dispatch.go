@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -65,7 +66,7 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 	case "generate":
 		return a.handleGenerateCmd(ctx, args)
 	case "export":
-		return stubResult("Export commands coming in Phase 5.")
+		return a.handleExportCmd(ctx, args)
 	case "reset":
 		return a.handleResetCmd(ctx, args)
 	case "init":
@@ -404,6 +405,199 @@ func (a *App) handleFeatureNew(ctx context.Context, args []string, p *db.Product
 		},
 		SetFeature: &f.Slug,
 	}
+}
+
+// handleExportCmd dispatches /export subcommands.
+func (a *App) handleExportCmd(ctx context.Context, args []string) *CommandResult {
+	if a.ctx == nil || a.ctx.ProductSlug == "" {
+		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
+	}
+	if len(args) == 0 {
+		return &CommandResult{Err: fmt.Errorf("usage: /export <jira|markdown> [path]")}
+	}
+
+	switch args[0] {
+	case "jira":
+		return a.handleExportJira(ctx)
+	case "markdown":
+		path := "."
+		if len(args) > 1 {
+			path = args[1]
+		}
+		return a.handleExportMarkdown(ctx, path)
+	default:
+		return &CommandResult{Err: fmt.Errorf("unknown export target: %s", args[0])}
+	}
+}
+
+// handleExportJira pushes stories to Jira.
+func (a *App) handleExportJira(ctx context.Context) *CommandResult {
+	if a.ctx.FeatureSlug == "" {
+		return &CommandResult{Err: fmt.Errorf("no active feature — /export jira requires a feature with generated stories")}
+	}
+
+	// Check Jira config.
+	if a.globalCfg == nil || a.globalCfg.Integrations.Jira.BaseURL == "" {
+		return &CommandResult{Err: fmt.Errorf("Jira not configured. Set base_url, email, and api_token in config.toml under [integrations.jira]")}
+	}
+	jiraCfg := a.globalCfg.Integrations.Jira
+	if jiraCfg.Email == "" || jiraCfg.APIToken == "" {
+		return &CommandResult{Err: fmt.Errorf("Jira email and api_token required in config.toml under [integrations.jira]")}
+	}
+
+	projectKey := ""
+	if a.projectCfg != nil {
+		projectKey = a.projectCfg.Integrations.JiraProjectKey
+	}
+	if projectKey == "" {
+		return &CommandResult{Err: fmt.Errorf("no jira_project_key in .skycaprc — add it under [integrations]")}
+	}
+
+	// Look up the stories artifact.
+	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
+	if err != nil || p == nil {
+		return &CommandResult{Err: fmt.Errorf("product %q not found", a.ctx.ProductSlug)}
+	}
+	f, _ := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
+	if f == nil {
+		return &CommandResult{Err: fmt.Errorf("feature %q not found", a.ctx.FeatureSlug)}
+	}
+
+	fid := f.ID
+	artifact, err := a.store.GetArtifactByType(ctx, p.ID, &fid, "stories")
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if artifact == nil {
+		return &CommandResult{Err: fmt.Errorf("no stories artifact found — run /generate stories first")}
+	}
+
+	// Read stories file.
+	basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
+	content, err := readFile(basePath, artifact.FilePath)
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("read stories: %w", err)}
+	}
+
+	stories := ParseStories(content)
+	if len(stories) == 0 {
+		return &CommandResult{Err: fmt.Errorf("no stories found in %s", artifact.FilePath)}
+	}
+
+	// Get existing Jira issues for this artifact.
+	existingIssues, err := a.store.GetJiraIssues(ctx, artifact.ID)
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("get jira issues: %w", err)}
+	}
+	existingByIndex := make(map[int]db.JiraIssue)
+	for _, ji := range existingIssues {
+		existingByIndex[ji.StoryIndex] = ji
+	}
+
+	jiraClient := NewJiraClient(jiraCfg.BaseURL, jiraCfg.Email, jiraCfg.APIToken)
+
+	var created, updated []string
+	var errors []string
+
+	for i, story := range stories {
+		if existing, ok := existingByIndex[i]; ok {
+			// Update existing issue.
+			if err := jiraClient.UpdateIssue(existing.JiraIssueID, story); err != nil {
+				errors = append(errors, fmt.Sprintf("update %s: %v", existing.JiraIssueKey, err))
+				continue
+			}
+			if err := a.store.UpdateJiraSync(ctx, existing.JiraIssueID); err != nil {
+				errors = append(errors, fmt.Sprintf("sync %s: %v", existing.JiraIssueKey, err))
+			}
+			updated = append(updated, existing.JiraIssueKey)
+		} else {
+			// Create new issue.
+			key, id, err := jiraClient.CreateIssue(projectKey, story)
+			if err != nil {
+				errors = append(errors, fmt.Sprintf("create story %d: %v", i+1, err))
+				continue
+			}
+			if err := a.store.RecordJiraIssue(ctx, artifact.ID, i, key, id); err != nil {
+				errors = append(errors, fmt.Sprintf("record %s: %v", key, err))
+			}
+			created = append(created, key)
+		}
+	}
+
+	// Build summary.
+	var parts []string
+	if len(created) > 0 {
+		parts = append(parts, fmt.Sprintf("✓ Created %s", strings.Join(created, ", ")))
+	}
+	if len(updated) > 0 {
+		parts = append(parts, fmt.Sprintf("✓ Updated %s", strings.Join(updated, ", ")))
+	}
+	if len(errors) > 0 {
+		parts = append(parts, fmt.Sprintf("✗ Errors: %s", strings.Join(errors, "; ")))
+	}
+
+	if len(parts) == 0 {
+		return sysMsg("No stories to export.")
+	}
+
+	return sysMsg(strings.Join(parts, "  ·  "))
+}
+
+// handleExportMarkdown copies artifacts to a target directory.
+func (a *App) handleExportMarkdown(ctx context.Context, targetPath string) *CommandResult {
+	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
+	if err != nil || p == nil {
+		return &CommandResult{Err: fmt.Errorf("product %q not found", a.ctx.ProductSlug)}
+	}
+
+	// Collect all artifacts.
+	var allArtifacts []db.Artifact
+
+	productArtifacts, err := a.store.ListArtifacts(ctx, p.ID, nil)
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("list artifacts: %w", err)}
+	}
+	allArtifacts = append(allArtifacts, productArtifacts...)
+
+	if a.ctx.FeatureSlug != "" {
+		if f, err := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug); err == nil && f != nil {
+			fid := f.ID
+			featureArtifacts, err := a.store.ListArtifacts(ctx, p.ID, &fid)
+			if err != nil {
+				return &CommandResult{Err: fmt.Errorf("list feature artifacts: %w", err)}
+			}
+			allArtifacts = append(allArtifacts, featureArtifacts...)
+		}
+	}
+
+	if len(allArtifacts) == 0 {
+		return sysMsg("No artifacts to export.")
+	}
+
+	basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
+	copied := 0
+
+	for _, artifact := range allArtifacts {
+		content, err := readFile(basePath, artifact.FilePath)
+		if err != nil {
+			continue // skip files that can't be read
+		}
+		if _, err := WriteArtifact(targetPath, artifact.FilePath, content); err != nil {
+			continue
+		}
+		copied++
+	}
+
+	return sysMsg(fmt.Sprintf("Exported %d artifact(s) to %s", copied, targetPath))
+}
+
+func readFile(basePath, relativePath string) (string, error) {
+	fullPath := filepath.Join(basePath, relativePath)
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 // handleGenerateCmd dispatches /generate subcommands.
@@ -934,12 +1128,6 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 	}
 
 	return nil
-}
-
-func stubResult(msg string) *CommandResult {
-	return &CommandResult{
-		ChatMessages: []ChatMessage{{Role: RoleSystem, Content: msg}},
-	}
 }
 
 func sysMsg(content string) *CommandResult {

@@ -61,3 +61,14 @@ type Artifact struct {
 	GeneratedAt time.Time
 	UpdatedAt   time.Time
 }
+
+// JiraIssue tracks a story that has been pushed to Jira.
+type JiraIssue struct {
+	ID           string
+	ArtifactID   string
+	StoryIndex   int
+	JiraIssueKey string
+	JiraIssueID  string
+	PushedAt     time.Time
+	LastSynced   sql.NullTime
+}

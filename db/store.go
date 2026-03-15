@@ -52,4 +52,13 @@ type Store interface {
 	ListFeatureArtifactFiles(ctx context.Context, featureID string) ([]string, error)
 	// ListAllArtifactFiles returns file paths for all artifacts in the database.
 	ListAllArtifactFiles(ctx context.Context) ([]string, error)
+
+	// RecordJiraIssue records a pushed Jira issue for a story in an artifact.
+	RecordJiraIssue(ctx context.Context, artifactID string, storyIndex int, issueKey, issueID string) error
+	// GetJiraIssues returns all tracked Jira issues for an artifact.
+	GetJiraIssues(ctx context.Context, artifactID string) ([]JiraIssue, error)
+	// UpdateJiraSync updates the last_synced timestamp for a Jira issue.
+	UpdateJiraSync(ctx context.Context, issueID string) error
+	// GetArtifactByType returns a specific artifact by product, feature, and type.
+	GetArtifactByType(ctx context.Context, productID string, featureID *string, artifactType string) (*Artifact, error)
 }

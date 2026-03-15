@@ -10,8 +10,9 @@ import (
 
 // GlobalConfig represents the global skycap configuration file.
 type GlobalConfig struct {
-	Anthropic AnthropicConfig `toml:"anthropic"`
-	Defaults  DefaultsConfig  `toml:"defaults"`
+	Anthropic    AnthropicConfig    `toml:"anthropic"`
+	Defaults     DefaultsConfig     `toml:"defaults"`
+	Integrations IntegrationsConfig `toml:"integrations"`
 
 	// path is the resolved file path, set after Load.
 	path string
@@ -26,6 +27,18 @@ type AnthropicConfig struct {
 type DefaultsConfig struct {
 	Model     string `toml:"model"`
 	OutputDir string `toml:"output_dir"`
+}
+
+// IntegrationsConfig holds third-party integration credentials.
+type IntegrationsConfig struct {
+	Jira JiraConfig `toml:"jira"`
+}
+
+// JiraConfig holds Jira API credentials.
+type JiraConfig struct {
+	BaseURL  string `toml:"base_url"`
+	APIToken string `toml:"api_token"`
+	Email    string `toml:"email"`
 }
 
 // ConfigDir returns the config directory for skycap, creating it if necessary.

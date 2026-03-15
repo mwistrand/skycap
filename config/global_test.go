@@ -73,6 +73,36 @@ func TestResolveAPIKeyEnvVar(t *testing.T) {
 	}
 }
 
+func TestJiraConfigRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Integrations.Jira = JiraConfig{
+		BaseURL:  "https://myorg.atlassian.net",
+		APIToken: "secret-token",
+		Email:    "dev@myorg.com",
+	}
+
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	loaded, err := loadGlobalFrom(dir)
+	if err != nil {
+		t.Fatalf("loadGlobalFrom: %v", err)
+	}
+
+	if loaded.Integrations.Jira.BaseURL != "https://myorg.atlassian.net" {
+		t.Errorf("BaseURL = %q", loaded.Integrations.Jira.BaseURL)
+	}
+	if loaded.Integrations.Jira.APIToken != "secret-token" {
+		t.Errorf("APIToken = %q", loaded.Integrations.Jira.APIToken)
+	}
+	if loaded.Integrations.Jira.Email != "dev@myorg.com" {
+		t.Errorf("Email = %q", loaded.Integrations.Jira.Email)
+	}
+}
+
 func TestResolveAPIKeyFallsBackToFile(t *testing.T) {
 	dir := t.TempDir()
 

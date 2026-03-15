@@ -57,7 +57,7 @@ skycap version
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
 | `/generate <type> [topic]` | Generate an artifact (see below) |
-| `/export <jira\|markdown>` | Export artifacts (planned) |
+| `/export <jira\|markdown> [path]` | Export artifacts |
 | `/clear` | Clear the chat view |
 | `/help` | List available commands |
 | `/exit` | Exit the terminal UI |
@@ -94,6 +94,13 @@ Product-level artifacts require completed product intake. Feature-level artifact
 
 Generated files are written to the output directory configured in `.skycaprc` (defaults to `./docs/<product-slug>/`). Product artifacts are written as `product.<type>.md`; feature artifacts go under `features/<slug>/<type>.md`.
 
+### Exporting artifacts
+
+Export generated artifacts with `/export`:
+
+- **`/export jira`** pushes stories to Jira as issues. Requires an active feature with generated stories, Jira credentials in `config.toml` under `[integrations.jira]`, and a `jira_project_key` in `.skycaprc`. Previously pushed stories are updated in place; new stories create new issues.
+- **`/export markdown [path]`** copies all artifacts for the current product (and active feature, if set) to a target directory. Defaults to `.` if no path is given.
+
 ## Configuration
 
 ### Global config
@@ -112,6 +119,11 @@ api_key = "sk-ant-..."
 [defaults]
 model = "claude-opus-4-6"       # default model
 output_dir = "~/Documents/skycap" # default output directory
+
+[integrations.jira]
+base_url = "https://myorg.atlassian.net"
+email = "you@example.com"
+api_token = "your-jira-api-token"
 ```
 
 The API key can also be set via the `SKYCAP_ANTHROPIC_API_KEY` environment variable, which takes precedence over the config file.
