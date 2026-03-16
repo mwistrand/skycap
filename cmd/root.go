@@ -66,7 +66,7 @@ func runTUI() error {
 	projectCfg, _, _ := config.FindProjectConfig("")
 
 	app := tui.NewApp(appCtx, store, globalCfg, projectCfg)
-	p := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	p := tea.NewProgram(app, tea.WithAltScreen())
 
 	// Handle OS signals for graceful shutdown.
 	sigCh := make(chan os.Signal, 1)
