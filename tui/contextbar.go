@@ -10,6 +10,7 @@ import (
 type ContextBar struct {
 	productName   string
 	featureName   string
+	modelName     string
 	sessionCount  int
 	artifactStats string // e.g. "2 of 4"
 	width         int
@@ -47,6 +48,11 @@ func (c *ContextBar) SetStats(sessions int, artifactStats string) {
 	c.artifactStats = artifactStats
 }
 
+// SetModel updates the displayed model name.
+func (c *ContextBar) SetModel(name string) {
+	c.modelName = name
+}
+
 // InFeatureMode returns true if a feature is active.
 func (c *ContextBar) InFeatureMode() bool {
 	return c.featureName != ""
@@ -54,10 +60,17 @@ func (c *ContextBar) InFeatureMode() bool {
 
 // View renders the context bar.
 func (c *ContextBar) View() string {
+	modelTag := ""
+	if c.modelName != "" {
+		modelTag = StyleDimText.Render(" model:") + StyleSecondaryText.Render(c.modelName)
+	}
+
 	if c.productName == "" {
-		return StyleContextBarBg.Width(c.width).Render(
-			StyleSecondaryText.Render("  No product active. Run /product open <name> or /init"),
-		)
+		left := StyleSecondaryText.Render("  No product active. Run /product open <name> or /init")
+		if modelTag != "" {
+			left += StyleDimText.Render("  ·") + modelTag
+		}
+		return StyleContextBarBg.Width(c.width).Render(left)
 	}
 
 	var badge, breadcrumb string
@@ -79,6 +92,9 @@ func (c *ContextBar) View() string {
 
 	gap := lipgloss.NewStyle().Background(ColorBgMain).Render("  ")
 	left := badge + gap + breadcrumb + stats
+	if modelTag != "" {
+		left += StyleDimText.Render("  ·") + modelTag
+	}
 
 	return StyleContextBarBg.Width(c.width).Render(
 		lipgloss.NewStyle().Padding(0, 1).Background(ColorBgMain).Render(left),

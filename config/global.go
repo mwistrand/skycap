@@ -12,6 +12,8 @@ import (
 type GlobalConfig struct {
 	Anthropic    AnthropicConfig    `toml:"anthropic"`
 	OpenAI       OpenAIConfig       `toml:"openai"`
+	Gemini       GeminiConfig       `toml:"gemini"`
+	Ollama       OllamaConfig       `toml:"ollama"`
 	Defaults     DefaultsConfig     `toml:"defaults"`
 	Integrations IntegrationsConfig `toml:"integrations"`
 
@@ -34,6 +36,16 @@ type DefaultsConfig struct {
 	Provider  string `toml:"provider"`
 	Model     string `toml:"model"`
 	OutputDir string `toml:"output_dir"`
+}
+
+// GeminiConfig holds Google Gemini API credentials.
+type GeminiConfig struct {
+	APIKey string `toml:"api_key"`
+}
+
+// OllamaConfig holds Ollama connection settings.
+type OllamaConfig struct {
+	BaseURL string `toml:"base_url"`
 }
 
 // IntegrationsConfig holds third-party integration credentials.
@@ -108,7 +120,6 @@ func loadGlobalFrom(dir string) (*GlobalConfig, error) {
 	cfg := &GlobalConfig{
 		Defaults: DefaultsConfig{
 			Provider:  "anthropic",
-			Model:     "claude-opus-4-6",
 			OutputDir: "~/Documents/skycap",
 		},
 	}
@@ -148,7 +159,7 @@ func (c *GlobalConfig) Save() error {
 	return nil
 }
 
-// ResolveProvider returns the configured AI provider ("anthropic" or "openai").
+// ResolveProvider returns the configured AI provider ("anthropic", "openai", "gemini", or "ollama").
 // Defaults to "anthropic" if not set.
 func (c *GlobalConfig) ResolveProvider() string {
 	if p := os.Getenv("SKYCAP_PROVIDER"); p != "" {
@@ -176,4 +187,25 @@ func (c *GlobalConfig) ResolveOpenAIAPIKey() string {
 		return key
 	}
 	return c.OpenAI.APIKey
+}
+
+// ResolveGeminiAPIKey returns the Gemini API key, preferring the environment variable
+// SKYCAP_GEMINI_API_KEY over the config file value.
+func (c *GlobalConfig) ResolveGeminiAPIKey() string {
+	if key := os.Getenv("SKYCAP_GEMINI_API_KEY"); key != "" {
+		return key
+	}
+	return c.Gemini.APIKey
+}
+
+// ResolveOllamaBaseURL returns the Ollama base URL, preferring the environment variable
+// SKYCAP_OLLAMA_BASE_URL over the config file value. Defaults to http://localhost:11434.
+func (c *GlobalConfig) ResolveOllamaBaseURL() string {
+	if url := os.Getenv("SKYCAP_OLLAMA_BASE_URL"); url != "" {
+		return url
+	}
+	if c.Ollama.BaseURL != "" {
+		return c.Ollama.BaseURL
+	}
+	return "http://localhost:11434"
 }

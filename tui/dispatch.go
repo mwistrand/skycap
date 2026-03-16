@@ -31,6 +31,7 @@ type CommandResult struct {
 	SetFeature    *string // feature slug (nil = no change, "" = clear)
 	StreamRequest *ai.CompletionRequest
 	Generation    *GenerationMeta // non-nil if this is a generation stream
+	Cmd           tea.Cmd         // optional async command to execute
 	Quit          bool
 	Err           error
 }
@@ -71,6 +72,8 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 		return a.handleResetCmd(ctx, args)
 	case "init":
 		return a.handleInitCmd(ctx, args)
+	case "model":
+		return a.handleModelCmd(ctx, args)
 	case "help":
 		return a.handleHelpCmd(args)
 	case "exit":
@@ -1000,11 +1003,47 @@ func formatResetMsg(action string, filesRemoved int) string {
 	return msg
 }
 
+// handleModelCmd dispatches /model subcommands.
+func (a *App) handleModelCmd(_ context.Context, args []string) *CommandResult {
+	if a.aiClient == nil {
+		return &CommandResult{Err: fmt.Errorf("no AI provider configured — run 'skycap setup'")}
+	}
+
+	provider := "anthropic"
+	if a.globalCfg != nil {
+		provider = a.globalCfg.ResolveProvider()
+	}
+
+	// /model (no args) — show current model.
+	if len(args) == 0 {
+		model := a.activeModel
+		if model == "" {
+			model = "(none)"
+		}
+		return sysMsg(fmt.Sprintf("Provider: %s\nModel:    %s", provider, model))
+	}
+
+	// /model list — fetch models and open the interactive picker.
+	if args[0] == "list" {
+		return &CommandResult{
+			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: "Loading models..."}},
+			Cmd:          fetchModelsCmd(a.aiClient),
+		}
+	}
+
+	// /model <name> — switch model directly.
+	newModel := args[0]
+	a.activeModel = newModel
+	a.contextBar.SetModel(newModel)
+	return sysMsg(fmt.Sprintf("Switched to model: %s", newModel))
+}
+
 // handleHelpCmd shows help text.
 func (a *App) handleHelpCmd(args []string) *CommandResult {
 	help := `Available commands:
   /product <new|open|list|info>   Manage products
   /feature <new|open|list|info>   Manage features
+  /model [list|<name>]            Show, list, or switch models
   /session <start|checkpoint|resume|history|reset>
   /reset [product] [feature]      Delete data (requires confirm)
   /generate <prd|competitive|glossary|spec|stories|deep-dive>
@@ -1066,12 +1105,8 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 
 	// Start streaming if there's a generation request.
 	if result.StreamRequest != nil && a.aiClient != nil {
-		model := ""
-		if a.globalCfg != nil {
-			model = a.globalCfg.Defaults.Model
-		}
 		if result.StreamRequest.Model == "" {
-			result.StreamRequest.Model = model
+			result.StreamRequest.Model = a.activeModel
 		}
 
 		ch, err := a.aiClient.StreamWithRetry(a.streamCtx, *result.StreamRequest)
@@ -1127,7 +1162,7 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 		_ = config.SaveContext(a.ctx)
 	}
 
-	return nil
+	return result.Cmd
 }
 
 func sysMsg(content string) *CommandResult {

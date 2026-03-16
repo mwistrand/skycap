@@ -30,7 +30,7 @@ func runSetup(cmd *cobra.Command, args []string) error {
 
 	// Provider selection.
 	currentProvider := cfg.ResolveProvider()
-	fmt.Printf("AI provider (anthropic, openai) [%s]: ", currentProvider)
+	fmt.Printf("AI provider (anthropic, openai, gemini, ollama) [%s]: ", currentProvider)
 	line, err := reader.ReadString('\n')
 	if err != nil {
 		return fmt.Errorf("read input: %w", err)
@@ -38,21 +38,38 @@ func runSetup(cmd *cobra.Command, args []string) error {
 	line = strings.TrimSpace(line)
 	if line != "" {
 		switch strings.ToLower(line) {
-		case "anthropic", "openai":
+		case "anthropic", "openai", "gemini", "ollama":
 			cfg.Defaults.Provider = strings.ToLower(line)
 		default:
-			return fmt.Errorf("unsupported provider %q; use 'anthropic' or 'openai'", line)
+			return fmt.Errorf("unsupported provider %q; use 'anthropic', 'openai', 'gemini', or 'ollama'", line)
 		}
 	}
 
 	provider := cfg.ResolveProvider()
 
-	// API key based on provider.
+	// API key / connection settings based on provider.
 	switch provider {
 	case "openai":
 		promptAPIKey(reader, "OpenAI", cfg.OpenAI.APIKey, func(key string) {
 			cfg.OpenAI.APIKey = key
 		})
+	case "gemini":
+		promptAPIKey(reader, "Gemini", cfg.Gemini.APIKey, func(key string) {
+			cfg.Gemini.APIKey = key
+		})
+	case "ollama":
+		currentURL := cfg.Ollama.BaseURL
+		if currentURL == "" {
+			currentURL = ai.DefaultOllamaBaseURL
+		}
+		fmt.Printf("Ollama base URL [%s]: ", currentURL)
+		urlLine, err := reader.ReadString('\n')
+		if err == nil {
+			urlLine = strings.TrimSpace(urlLine)
+			if urlLine != "" {
+				cfg.Ollama.BaseURL = urlLine
+			}
+		}
 	default:
 		promptAPIKey(reader, "Anthropic", cfg.Anthropic.APIKey, func(key string) {
 			cfg.Anthropic.APIKey = key
@@ -62,9 +79,14 @@ func runSetup(cmd *cobra.Command, args []string) error {
 	// Model.
 	defaultModel := cfg.Defaults.Model
 	if defaultModel == "" {
-		if provider == "openai" {
+		switch provider {
+		case "openai":
 			defaultModel = ai.DefaultOpenAIModel
-		} else {
+		case "gemini":
+			defaultModel = ai.DefaultGeminiModel
+		case "ollama":
+			defaultModel = ai.DefaultOllamaModel
+		default:
 			defaultModel = ai.DefaultModel
 		}
 	}

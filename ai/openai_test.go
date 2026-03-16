@@ -236,3 +236,36 @@ func TestOpenAICompleteEmptyChoices(t *testing.T) {
 		t.Fatal("expected error for empty choices")
 	}
 }
+
+func TestOpenAIListModels(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" {
+			t.Errorf("method = %q, want GET", r.Method)
+		}
+		if auth := r.Header.Get("Authorization"); auth != "Bearer test-key" {
+			t.Errorf("Authorization = %q, want 'Bearer test-key'", auth)
+		}
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "gpt-4o"},
+				{"id": "gpt-4o-mini"},
+			},
+		})
+	}))
+	defer server.Close()
+
+	client := NewOpenAIClient("test-key", "")
+	client.modelsURL = server.URL
+
+	models, err := client.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("models = %d, want 2", len(models))
+	}
+	if models[0].ID != "gpt-4o" {
+		t.Errorf("models[0].ID = %q, want gpt-4o", models[0].ID)
+	}
+}

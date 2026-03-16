@@ -64,7 +64,7 @@ skycap version
 
 ### AI-guided intake
 
-Free-form text in the TUI is sent to the configured AI provider (Anthropic or OpenAI) for an AI-guided intake conversation. The AI asks structured questions to fill in these fields for each product:
+Free-form text in the TUI is sent to the configured AI provider (Anthropic, OpenAI, Gemini, or Ollama) for an AI-guided intake conversation. The AI asks structured questions to fill in these fields for each product:
 
 - **Problem statement** - what problem does this solve
 - **Target user** - who exactly is the user
@@ -114,7 +114,7 @@ Run `skycap setup` to create the config interactively, or edit the file directly
 
 ```toml
 [defaults]
-provider = "anthropic"            # "anthropic" or "openai"
+provider = "anthropic"            # "anthropic", "openai", "gemini", or "ollama"
 model = "claude-opus-4-6"         # default model for the chosen provider
 output_dir = "~/Documents/skycap" # default output directory
 
@@ -123,6 +123,12 @@ api_key = "sk-ant-..."
 
 [openai]
 api_key = "sk-..."
+
+[gemini]
+api_key = "your-gemini-api-key"
+
+[ollama]
+base_url = "http://localhost:11434"
 
 [integrations.jira]
 base_url = "https://myorg.atlassian.net"
@@ -136,9 +142,11 @@ These environment variables take precedence over config file values:
 
 | Variable | Description |
 |----------|-------------|
-| `SKYCAP_PROVIDER` | AI provider (`anthropic` or `openai`) |
+| `SKYCAP_PROVIDER` | AI provider (`anthropic`, `openai`, `gemini`, or `ollama`) |
 | `SKYCAP_ANTHROPIC_API_KEY` | Anthropic API key |
 | `SKYCAP_OPENAI_API_KEY` | OpenAI API key |
+| `SKYCAP_GEMINI_API_KEY` | Gemini API key |
+| `SKYCAP_OLLAMA_BASE_URL` | Ollama server URL (default: `http://localhost:11434`) |
 
 ### Project config: `.skycaprc`
 

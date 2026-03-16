@@ -130,3 +130,39 @@ func TestValidate(t *testing.T) {
 		t.Error("expected server to be called")
 	}
 }
+
+func TestAnthropicListModels(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" {
+			t.Errorf("method = %q, want GET", r.Method)
+		}
+		if r.Header.Get("x-api-key") != "test-key" {
+			t.Errorf("api key = %q, want test-key", r.Header.Get("x-api-key"))
+		}
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-opus-4-6", "display_name": "Claude Opus 4.6"},
+				{"id": "claude-sonnet-4-6", "display_name": "Claude Sonnet 4.6"},
+			},
+		})
+	}))
+	defer server.Close()
+
+	client := NewClient("test-key", "")
+	client.modelsURL = server.URL
+
+	models, err := client.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("models = %d, want 2", len(models))
+	}
+	if models[0].ID != "claude-opus-4-6" {
+		t.Errorf("models[0].ID = %q, want claude-opus-4-6", models[0].ID)
+	}
+	if models[0].Name != "Claude Opus 4.6" {
+		t.Errorf("models[0].Name = %q, want Claude Opus 4.6", models[0].Name)
+	}
+}

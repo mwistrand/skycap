@@ -24,6 +24,7 @@ type Client struct {
 	apiKey     string
 	model      string
 	baseURL    string
+	modelsURL  string
 	httpClient *http.Client
 }
 
@@ -33,9 +34,10 @@ func NewClient(apiKey, model string) *Client {
 		model = DefaultModel
 	}
 	return &Client{
-		apiKey:  apiKey,
-		model:   model,
-		baseURL: DefaultBaseURL,
+		apiKey:    apiKey,
+		model:     model,
+		baseURL:   DefaultBaseURL,
+		modelsURL: "https://api.anthropic.com/v1/models?limit=100",
 		httpClient: &http.Client{
 			Transport: &http.Transport{
 				DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
@@ -133,6 +135,45 @@ func (c *Client) Validate(ctx context.Context) error {
 		Messages:  []Message{{Role: "user", Content: "ping"}},
 	})
 	return err
+}
+
+// ListModels fetches available models from the Anthropic API.
+func (c *Client) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	httpReq, err := http.NewRequestWithContext(ctx, "GET", c.modelsURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+	c.setHeaders(httpReq)
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, parseAPIError(resp)
+	}
+
+	var result struct {
+		Data []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+
+	models := make([]ModelInfo, len(result.Data))
+	for i, m := range result.Data {
+		name := m.DisplayName
+		if name == "" {
+			name = m.ID
+		}
+		models[i] = ModelInfo{ID: m.ID, Name: name}
+	}
+	return models, nil
 }
 
 func (c *Client) setHeaders(req *http.Request) {

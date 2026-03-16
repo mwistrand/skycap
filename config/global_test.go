@@ -14,8 +14,8 @@ func TestLoadGlobalDefault(t *testing.T) {
 		t.Fatalf("loadGlobalFrom: %v", err)
 	}
 
-	if cfg.Defaults.Model != "claude-opus-4-6" {
-		t.Errorf("Model = %q, want %q", cfg.Defaults.Model, "claude-opus-4-6")
+	if cfg.Defaults.Model != "" {
+		t.Errorf("Model = %q, want empty (no default model — user must select one)", cfg.Defaults.Model)
 	}
 	if cfg.Defaults.OutputDir != "~/Documents/skycap" {
 		t.Errorf("OutputDir = %q, want %q", cfg.Defaults.OutputDir, "~/Documents/skycap")
@@ -169,6 +169,91 @@ func TestOpenAIConfigRoundTrip(t *testing.T) {
 	}
 	if loaded.OpenAI.APIKey != "sk-test-openai" {
 		t.Errorf("OpenAI.APIKey = %q, want sk-test-openai", loaded.OpenAI.APIKey)
+	}
+}
+
+func TestResolveGeminiAPIKey(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Gemini.APIKey = "gem-from-file"
+
+	if got := cfg.ResolveGeminiAPIKey(); got != "gem-from-file" {
+		t.Errorf("ResolveGeminiAPIKey = %q, want gem-from-file", got)
+	}
+
+	t.Setenv("SKYCAP_GEMINI_API_KEY", "gem-from-env")
+	if got := cfg.ResolveGeminiAPIKey(); got != "gem-from-env" {
+		t.Errorf("ResolveGeminiAPIKey = %q, want gem-from-env", got)
+	}
+}
+
+func TestResolveOllamaBaseURL(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+
+	// Default value.
+	if got := cfg.ResolveOllamaBaseURL(); got != "http://localhost:11434" {
+		t.Errorf("ResolveOllamaBaseURL = %q, want http://localhost:11434", got)
+	}
+
+	// Config file value.
+	cfg.Ollama.BaseURL = "http://myserver:11434"
+	if got := cfg.ResolveOllamaBaseURL(); got != "http://myserver:11434" {
+		t.Errorf("ResolveOllamaBaseURL = %q, want http://myserver:11434", got)
+	}
+
+	// Env var takes precedence.
+	t.Setenv("SKYCAP_OLLAMA_BASE_URL", "http://envserver:11434")
+	if got := cfg.ResolveOllamaBaseURL(); got != "http://envserver:11434" {
+		t.Errorf("ResolveOllamaBaseURL = %q, want http://envserver:11434", got)
+	}
+}
+
+func TestGeminiConfigRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Defaults.Provider = "gemini"
+	cfg.Defaults.Model = "gemini-2.5-flash"
+	cfg.Gemini.APIKey = "gem-test-key"
+
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	loaded, err := loadGlobalFrom(dir)
+	if err != nil {
+		t.Fatalf("loadGlobalFrom: %v", err)
+	}
+
+	if loaded.Defaults.Provider != "gemini" {
+		t.Errorf("Provider = %q, want gemini", loaded.Defaults.Provider)
+	}
+	if loaded.Gemini.APIKey != "gem-test-key" {
+		t.Errorf("Gemini.APIKey = %q, want gem-test-key", loaded.Gemini.APIKey)
+	}
+}
+
+func TestOllamaConfigRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Defaults.Provider = "ollama"
+	cfg.Defaults.Model = "llama3.2"
+	cfg.Ollama.BaseURL = "http://myserver:11434"
+
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	loaded, err := loadGlobalFrom(dir)
+	if err != nil {
+		t.Fatalf("loadGlobalFrom: %v", err)
+	}
+
+	if loaded.Defaults.Provider != "ollama" {
+		t.Errorf("Provider = %q, want ollama", loaded.Defaults.Provider)
+	}
+	if loaded.Ollama.BaseURL != "http://myserver:11434" {
+		t.Errorf("Ollama.BaseURL = %q, want http://myserver:11434", loaded.Ollama.BaseURL)
 	}
 }
 

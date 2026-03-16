@@ -23,6 +23,7 @@ type OpenAIClient struct {
 	apiKey     string
 	model      string
 	baseURL    string
+	modelsURL  string
 	httpClient *http.Client
 }
 
@@ -32,9 +33,10 @@ func NewOpenAIClient(apiKey, model string) *OpenAIClient {
 		model = DefaultOpenAIModel
 	}
 	return &OpenAIClient{
-		apiKey:  apiKey,
-		model:   model,
-		baseURL: DefaultOpenAIBaseURL,
+		apiKey:    apiKey,
+		model:     model,
+		baseURL:   DefaultOpenAIBaseURL,
+		modelsURL: "https://api.openai.com/v1/models",
 		httpClient: &http.Client{
 			Transport: &http.Transport{
 				DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
@@ -77,38 +79,7 @@ type openAIFunction struct {
 
 // toOpenAIRequest converts our internal CompletionRequest to OpenAI format.
 func (c *OpenAIClient) toOpenAIRequest(req CompletionRequest) openAIRequest {
-	model := req.Model
-	if model == "" {
-		model = c.model
-	}
-
-	var msgs []openAIMessage
-	if req.System != "" {
-		msgs = append(msgs, openAIMessage{Role: "system", Content: req.System})
-	}
-	for _, m := range req.Messages {
-		msgs = append(msgs, openAIMessage{Role: m.Role, Content: m.Content})
-	}
-
-	var tools []openAITool
-	for _, t := range req.Tools {
-		tools = append(tools, openAITool{
-			Type: "function",
-			Function: openAIFunction{
-				Name:        t.Name,
-				Description: t.Description,
-				Parameters:  t.InputSchema,
-			},
-		})
-	}
-
-	return openAIRequest{
-		Model:     model,
-		Messages:  msgs,
-		Tools:     tools,
-		Stream:    req.Stream,
-		MaxTokens: req.MaxTokens,
-	}
+	return toOpenAICompatRequest(req, c.model)
 }
 
 // Complete sends a non-streaming request and returns the full response text.
@@ -163,6 +134,40 @@ func (c *OpenAIClient) Validate(ctx context.Context) error {
 		Messages:  []Message{{Role: "user", Content: "ping"}},
 	})
 	return err
+}
+
+// ListModels fetches available models from the OpenAI API.
+func (c *OpenAIClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	httpReq, err := http.NewRequestWithContext(ctx, "GET", c.modelsURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+	c.setHeaders(httpReq)
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, parseOpenAIError(resp)
+	}
+
+	var result struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+
+	models := make([]ModelInfo, len(result.Data))
+	for i, m := range result.Data {
+		models[i] = ModelInfo{ID: m.ID, Name: m.ID}
+	}
+	return models, nil
 }
 
 func (c *OpenAIClient) setHeaders(req *http.Request) {

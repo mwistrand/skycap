@@ -21,12 +21,14 @@ type App struct {
 	globalCfg  *config.GlobalConfig
 	projectCfg *config.ProjectConfig
 
-	contextBar ContextBar
-	chatView   ChatView
-	prompt     PromptInput
-	hintBar    HintBar
+	contextBar  ContextBar
+	chatView    ChatView
+	prompt      PromptInput
+	hintBar     HintBar
+	modelPicker *ModelPicker // non-nil when the model picker overlay is active
 
 	// AI state.
+	activeModel    string             // current model (overrides config default)
 	aiClient       ai.Provider
 	session        *ai.ConversationSession
 	dbSession      *db.Session            // current DB session record
@@ -64,8 +66,13 @@ func NewApp(
 
 	// Create AI client based on configured provider.
 	var aiClient ai.Provider
+	var activeModel string
 	if globalCfg != nil {
 		aiClient = newAIProvider(globalCfg)
+		activeModel = globalCfg.Defaults.Model
+		if activeModel != "" {
+			cb.SetModel(activeModel)
+		}
 	}
 
 	streamCtx, streamCancel := context.WithCancel(context.Background())
@@ -79,6 +86,7 @@ func NewApp(
 		chatView:     chat,
 		prompt:       prompt,
 		hintBar:      hintBar,
+		activeModel:  activeModel,
 		aiClient:     aiClient,
 		streamBuf:    &strings.Builder{},
 		streamCtx:    streamCtx,
@@ -86,10 +94,11 @@ func NewApp(
 	}
 }
 
-// Init returns no command; the screen clear happens on the first
-// WindowSizeMsg so that we already have dimensions and can paint
-// a full frame immediately after the clear.
+// Init returns a command to trigger model selection if no model is configured.
 func (a App) Init() tea.Cmd {
+	if a.activeModel == "" && a.aiClient != nil {
+		return fetchModelsCmd(a.aiClient)
+	}
 	return nil
 }
 
@@ -102,10 +111,34 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.width = msg.Width
 		a.height = msg.Height
 		a.layout()
+		if a.modelPicker != nil {
+			a.modelPicker.width = a.width
+			a.modelPicker.height = a.chatViewHeight()
+		}
 		a.ready = true
 		return a, tea.ClearScreen
 
+	case ModelsLoadedMsg:
+		return a.handleModelsLoaded(msg)
+
+	case ModelSelectedMsg:
+		return a.handleModelSelected(msg)
+
+	case ModelPickerDismissedMsg:
+		a.modelPicker = nil
+		return a, nil
+
 	case tea.KeyMsg:
+		// When the model picker is active, delegate all keys to it.
+		if a.modelPicker != nil {
+			if msg.Type == tea.KeyCtrlC {
+				a.streamCancel()
+				return a, tea.Quit
+			}
+			cmd := a.modelPicker.Update(msg)
+			return a, cmd
+		}
+
 		switch msg.Type {
 		case tea.KeyCtrlC:
 			a.streamCancel()
@@ -113,6 +146,9 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case SubmitMsg:
+		if a.modelPicker != nil {
+			return a, nil // ignore input while picker is open
+		}
 		return a.handleSubmit(msg)
 
 	case StreamTokenMsg:
@@ -120,6 +156,11 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case ToolUseMsg:
 		return a.handleToolUse(msg)
+	}
+
+	// Don't delegate to sub-models while picker is active.
+	if a.modelPicker != nil {
+		return a, nil
 	}
 
 	// Delegate to sub-models.
@@ -177,7 +218,11 @@ func (a App) View() string {
 	addLines(lipgloss.NewStyle().Background(ColorBgMain).Render("  ") + renderLogo())
 	addLines(a.contextBar.View())
 	addLines(sep)
-	addLines(a.chatView.View())
+	if a.modelPicker != nil {
+		addLines(a.modelPicker.View())
+	} else {
+		addLines(a.chatView.View())
+	}
 	addLines(sep)
 	addLines(" " + a.prompt.View())
 	addLines(a.hintBar.View())
@@ -188,6 +233,55 @@ func (a App) View() string {
 	rows = rows[:h]
 
 	return strings.Join(rows, "\n")
+}
+
+// handleModelsLoaded processes the result of an async model fetch.
+func (a App) handleModelsLoaded(msg ModelsLoadedMsg) (tea.Model, tea.Cmd) {
+	if msg.Err != nil {
+		a.chatView.AddMessage(ChatMessage{
+			Role:    RoleSystem,
+			Content: "✗ Failed to load models: " + msg.Err.Error(),
+		})
+		return a, nil
+	}
+	if len(msg.Models) == 0 {
+		a.chatView.AddMessage(ChatMessage{
+			Role:    RoleSystem,
+			Content: "No models available from this provider.",
+		})
+		return a, nil
+	}
+
+	provider := "anthropic"
+	if a.globalCfg != nil {
+		provider = a.globalCfg.ResolveProvider()
+	}
+
+	a.modelPicker = NewModelPicker(msg.Models, a.activeModel, provider, a.width, a.chatViewHeight())
+	return a, nil
+}
+
+// handleModelSelected processes a model selection from the picker.
+func (a App) handleModelSelected(msg ModelSelectedMsg) (tea.Model, tea.Cmd) {
+	a.modelPicker = nil
+	a.activeModel = msg.Model.ID
+	a.contextBar.SetModel(msg.Model.ID)
+	a.chatView.AddMessage(ChatMessage{
+		Role:    RoleSystem,
+		Content: fmt.Sprintf("Model set to %s", msg.Model.ID),
+	})
+	return a, nil
+}
+
+// chatViewHeight returns the current height available for the chat area.
+func (a *App) chatViewHeight() int {
+	const fixedChrome = 5
+	promptHeight := a.prompt.Height()
+	h := a.height - fixedChrome - promptHeight
+	if h < 1 {
+		h = 1
+	}
+	return h
 }
 
 // handleSubmit processes user input from the prompt.
@@ -212,9 +306,17 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 	if a.aiClient == nil {
 		a.chatView.AddMessage(ChatMessage{
 			Role:    RoleSystem,
-			Content: "✗ No API key configured. Run 'skycap setup' or set SKYCAP_ANTHROPIC_API_KEY / SKYCAP_OPENAI_API_KEY.",
+			Content: "✗ No API key configured. Run 'skycap setup' or set SKYCAP_ANTHROPIC_API_KEY / SKYCAP_OPENAI_API_KEY / SKYCAP_GEMINI_API_KEY.",
 		})
 		return a, nil
+	}
+
+	if a.activeModel == "" {
+		a.chatView.AddMessage(ChatMessage{
+			Role:    RoleSystem,
+			Content: "✗ No model selected. Run /model list to choose one.",
+		})
+		return a, fetchModelsCmd(a.aiClient)
 	}
 
 	// Ensure we have an active session.
@@ -224,11 +326,7 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 
 	a.session.AddUser(msg.Text)
 
-	model := ""
-	if a.globalCfg != nil {
-		model = a.globalCfg.Defaults.Model
-	}
-	req := a.session.ToRequest(model)
+	req := a.session.ToRequest(a.activeModel)
 
 	ch, err := a.aiClient.StreamWithRetry(a.streamCtx, req)
 	if err != nil {
@@ -525,6 +623,15 @@ func newAIProvider(cfg *config.GlobalConfig) ai.Provider {
 			return nil
 		}
 		return ai.NewOpenAIClient(apiKey, model)
+	case "gemini":
+		apiKey := cfg.ResolveGeminiAPIKey()
+		if apiKey == "" {
+			return nil
+		}
+		return ai.NewGeminiClient(apiKey, model)
+	case "ollama":
+		baseURL := cfg.ResolveOllamaBaseURL()
+		return ai.NewOllamaClient(model, baseURL)
 	default: // "anthropic"
 		apiKey := cfg.ResolveAPIKey()
 		if apiKey == "" {
