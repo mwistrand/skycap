@@ -74,7 +74,7 @@ Free-form text in the TUI is sent to the configured AI provider (Anthropic or Op
 
 For features, the AI also gathers a **motivating scenario** and **acceptance criteria**.
 
-Create a product or feature with `/product new` or `/feature new` to start an intake session automatically. You can also manage sessions with `/session start`, `/session checkpoint`, and `/session resume`.
+Create a product with `/product new` to start an intake session; the AI immediately opens with a scenario-based question. `/feature new` starts a feature intake session and waits for your first message. You can also manage sessions with `/session start`, `/session checkpoint`, and `/session resume`.
 
 ### Artifact generation
 

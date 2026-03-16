@@ -522,6 +522,16 @@ func TestProductNew(t *testing.T) {
 	if app.session == nil {
 		t.Error("expected intake session to be started")
 	}
+	if result.StreamRequest == nil {
+		t.Fatal("expected StreamRequest for auto-streaming opening")
+	}
+	// The seeded message should reference the product name.
+	if len(app.session.Messages) == 0 {
+		t.Fatal("expected session to have a seeded user message")
+	}
+	if !strings.Contains(app.session.Messages[0].Content, "MyApp") {
+		t.Errorf("seeded message should contain product name, got: %q", app.session.Messages[0].Content)
+	}
 }
 
 func TestFeatureNew(t *testing.T) {

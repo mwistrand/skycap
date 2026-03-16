@@ -58,6 +58,8 @@ func (d *IntakeData) MissingFields(isFeature bool) []string {
 }
 
 // MergeIntakeData merges non-empty fields from toolInput into existing data.
+// Field revision is intentional: the AI may update previously resolved fields
+// when the conversation evolves or contradicts an earlier answer.
 func MergeIntakeData(existing *IntakeData, toolInput json.RawMessage) (*IntakeData, error) {
 	if existing == nil {
 		existing = &IntakeData{}

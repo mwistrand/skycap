@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/mwistrand/skycap/db"
 )
@@ -45,6 +46,13 @@ func RestoreSession(systemPrompt string, tools []ToolDefinition, messages []Mess
 		Messages:     messages,
 		Tools:        tools,
 	}
+}
+
+// SeedIntakeOpening adds a brief user turn to trigger the AI's opening move.
+// The system prompt already instructs the AI on how to open; this provides
+// the minimal user turn that the API requires to generate a response.
+func (s *ConversationSession) SeedIntakeOpening(productName string) {
+	s.AddUser(fmt.Sprintf("I'm starting a new product called %q.", productName))
 }
 
 // AddUser appends a user turn to the conversation.

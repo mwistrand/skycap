@@ -366,8 +366,9 @@ func (a *App) handleProductNew(ctx context.Context, args []string) *CommandResul
 		return &CommandResult{Err: fmt.Errorf("create product: %w", err)}
 	}
 
-	// Start intake session.
 	a.session = ai.NewIntakeSession(p, nil)
+	a.session.SeedIntakeOpening(p.Name)
+
 	msgs := []ChatMessage{
 		{Role: RoleSystem, Content: fmt.Sprintf("Created product: %s. Starting intake conversation.", p.Name)},
 	}
@@ -377,9 +378,12 @@ func (a *App) handleProductNew(ctx context.Context, args []string) *CommandResul
 	}
 	a.dbSession = dbSess
 
+	req := a.session.ToRequest("")
+
 	return &CommandResult{
-		ChatMessages: msgs,
-		SetProduct:   &p.Slug,
+		ChatMessages:  msgs,
+		SetProduct:    &p.Slug,
+		StreamRequest: &req,
 	}
 }
 

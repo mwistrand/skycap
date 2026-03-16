@@ -49,7 +49,7 @@ func TestBuildIntakeSystemPromptProduct(t *testing.T) {
 	p := &db.Product{Name: "MyApp"}
 	prompt := BuildIntakeSystemPrompt(p, nil)
 
-	if !strings.Contains(prompt, "PROBLEM STATEMENT") {
+	if !strings.Contains(prompt, "Problem Statement") {
 		t.Error("expected product intake rules")
 	}
 	if !strings.Contains(prompt, "update_intake") {

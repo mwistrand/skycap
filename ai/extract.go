@@ -48,8 +48,10 @@ func intakeToolDef(includeFeatureFields bool) ToolDefinition {
 	return ToolDefinition{
 		Name: "update_intake",
 		Description: "Update resolved intake fields based on the conversation so far. " +
-			"Call this whenever you have gathered enough information to fill or revise a field. " +
-			"You may call it multiple times as the conversation progresses.",
+			"Only call this when a field's answer is specific enough to make product decisions from — " +
+			"not just because the user mentioned the topic. " +
+			"You may call it to revise a previously resolved field if the conversation has refined " +
+			"or contradicted the earlier answer.",
 		InputSchema: map[string]any{
 			"type":       "object",
 			"properties": props,
