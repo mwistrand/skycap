@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -123,11 +122,11 @@ func (c *ChatView) rerender() {
 func (c *ChatView) renderMessage(msg ChatMessage, maxWidth int) string {
 	switch msg.Role {
 	case RoleUser:
-		badge := StyleProductName.Bold(true).Render("me")
+		style := StyleUserMsg
 		if c.inFeatureMode {
-			badge = StyleFeatureName.Bold(true).Render("me")
+			style = StyleUserMsgFeature
 		}
-		return fmt.Sprintf("  %s  %s", badge, lipglossWrap(msg.Content, maxWidth))
+		return style.Width(maxWidth).Render(lipglossWrap(msg.Content, maxWidth-2))
 
 	case RoleAI:
 		return StyleAIBorder.Width(maxWidth).Render(msg.Content)

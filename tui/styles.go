@@ -22,6 +22,10 @@ var (
 	ColorFeatureAccent  = lipgloss.Color("#3fe8d0")
 	ColorFeatureDim     = lipgloss.Color("#0d9488")
 
+	// User message backgrounds (subtle lift from ColorBgMain)
+	ColorUserMsgBg        = lipgloss.Color("#252a3e")
+	ColorUserMsgBgFeature = lipgloss.Color("#1a2e2e")
+
 	// Amber for sessions/checkpoints
 	ColorSessionAccent = lipgloss.Color("#f5ad1b")
 
@@ -115,6 +119,18 @@ var (
 			Foreground(ColorError).
 			Bold(true).
 			Background(ColorBgMain)
+
+	StyleUserMsg = lipgloss.NewStyle().
+			Foreground(ColorTextPrim).
+			Background(ColorUserMsgBg).
+			PaddingLeft(1).
+			PaddingRight(1)
+
+	StyleUserMsgFeature = lipgloss.NewStyle().
+				Foreground(ColorTextPrim).
+				Background(ColorUserMsgBgFeature).
+				PaddingLeft(1).
+				PaddingRight(1)
 
 	StyleHintBar = lipgloss.NewStyle().
 			Foreground(ColorTextMuted).
