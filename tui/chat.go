@@ -35,13 +35,20 @@ func NewChatView(width, height int) ChatView {
 // If the viewport was pinned to the bottom (the common case during active
 // conversation), it stays pinned after the resize so the chat doesn't
 // visually bounce when the prompt grows or shrinks.
+//
+// When only the height changes (e.g., prompt grows/shrinks during typing),
+// the content is unchanged so we skip the expensive rerender to avoid
+// disrupting the viewport's scroll state.
 func (c *ChatView) SetSize(width, height int) {
 	atBottom := c.viewport.AtBottom()
+	widthChanged := c.width != width
 	c.width = width
 	c.height = height
 	c.viewport.Width = width
 	c.viewport.Height = height
-	c.rerender()
+	if widthChanged {
+		c.rerender()
+	}
 	if atBottom {
 		c.viewport.GotoBottom()
 	}
@@ -79,7 +86,12 @@ func (c *ChatView) updateLastMessage(content string) {
 func (c *ChatView) replaceLastAIMessage(content string) {
 	for i := len(c.messages) - 1; i >= 0; i-- {
 		if c.messages[i].Role == RoleAI {
-			c.messages[i].Content = content
+			if content == "" {
+				// Remove the message entirely to avoid phantom empty entries.
+				c.messages = append(c.messages[:i], c.messages[i+1:]...)
+			} else {
+				c.messages[i].Content = content
+			}
 			c.rerender()
 			c.viewport.GotoBottom()
 			return
@@ -129,7 +141,7 @@ func (c *ChatView) renderMessage(msg ChatMessage, maxWidth int) string {
 		return style.Width(maxWidth).Render(lipglossWrap(msg.Content, maxWidth-2))
 
 	case RoleAI:
-		return StyleAIBorder.Width(maxWidth).Render(msg.Content)
+		return StyleAIBorder.Width(maxWidth).Render(strings.TrimRight(msg.Content, " \t\n\r"))
 
 	case RoleCommand:
 		return StyleCommandMsg.Render("  ─ " + msg.Content)
@@ -160,8 +172,8 @@ func lipglossWrap(s string, maxWidth int) string {
 
 	for i, w := range words {
 		if i > 0 && lineLen+1+len(w) > maxWidth {
-			result.WriteString("\n         ") // indent continuation
-			lineLen = 9
+			result.WriteByte('\n')
+			lineLen = 0
 		} else if i > 0 {
 			result.WriteByte(' ')
 			lineLen++

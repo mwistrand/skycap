@@ -28,17 +28,20 @@ type App struct {
 	modelPicker *ModelPicker // non-nil when the model picker overlay is active
 
 	// AI state.
-	activeModel    string             // current model (overrides config default)
-	aiClient       ai.Provider
-	session        *ai.ConversationSession
-	dbSession      *db.Session            // current DB session record
-	streaming      bool                   // true while streaming an AI response
-	streamBuf      *strings.Builder       // accumulates the current AI response
-	streamCh       <-chan ai.StreamChunk  // active stream channel
-	streamCtx      context.Context        // cancellable context for in-flight streams
-	streamCancel   context.CancelFunc     // cancels streamCtx
-	streamToolUsed bool                   // true if a tool was invoked during the current stream
-	generation     *GenerationMeta        // non-nil when streaming a generation (not conversation)
+	activeModel            string             // current model (overrides config default)
+	aiClient               ai.Provider
+	session                *ai.ConversationSession
+	dbSession              *db.Session            // current DB session record
+	streaming              bool                   // true while streaming an AI response
+	streamBuf              *strings.Builder       // accumulates the current AI response
+	streamCh               <-chan ai.StreamChunk  // active stream channel
+	streamCtx              context.Context        // cancellable context for in-flight streams
+	streamCancel           context.CancelFunc     // cancels streamCtx
+	streamToolUsed         bool                   // true if a tool was invoked during the current stream
+	intakeJustCompleted    bool                   // true if intake completed during the current stream
+	pendingResumeContinue  bool                   // true when waiting for y/N after session resume
+	followUpAttempted      bool                   // true after one ephemeral follow-up to prevent loops
+	generation             *GenerationMeta        // non-nil when streaming a generation (not conversation)
 
 	width  int
 	height int
@@ -300,6 +303,46 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 		return a, cmd
 	}
 
+	// Handle y/N confirmation after session resume.
+	if a.pendingResumeContinue {
+		a.pendingResumeContinue = false
+		input := strings.TrimSpace(strings.ToLower(msg.Text))
+		if input == "y" || input == "yes" {
+			// Continue the conversation — send existing messages to AI
+			// without adding "y" as a user turn.
+
+			if a.aiClient == nil || a.activeModel == "" || a.session == nil {
+				a.chatView.AddMessage(ChatMessage{
+					Role:    RoleSystem,
+					Content: "✗ Cannot continue — no AI client, model, or session available.",
+				})
+				return a, nil
+			}
+
+			req := a.session.ToRequest(a.activeModel)
+			ch, err := a.aiClient.StreamWithRetry(a.streamCtx, req)
+			if err != nil {
+				a.chatView.AddMessage(ChatMessage{
+					Role:    RoleSystem,
+					Content: "✗ " + err.Error(),
+				})
+				return a, nil
+			}
+
+			a.streaming = true
+			a.streamBuf.Reset()
+			a.streamCh = ch
+			a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
+			return a, waitForStreamChunk(ch)
+		}
+		// Any other input — acknowledge and let them type normally.
+		a.chatView.AddMessage(ChatMessage{
+			Role:    RoleSystem,
+			Content: "OK, standing by. Type anything to continue the conversation.",
+		})
+		return a, nil
+	}
+
 	// Free-form text → send to AI.
 	a.chatView.AddMessage(ChatMessage{Role: RoleUser, Content: msg.Text})
 
@@ -350,10 +393,17 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		a.streaming = false
+		// Replace the "..." placeholder so it doesn't linger above the error.
+		a.chatView.replaceLastAIMessage("")
 		a.chatView.AddMessage(ChatMessage{
 			Role:    RoleSystem,
 			Content: "✗ " + msg.Err.Error(),
 		})
+		a.streamBuf.Reset()
+		a.streamCh = nil
+		a.streamToolUsed = false
+		a.intakeJustCompleted = false
+		a.followUpAttempted = false
 		return a, nil
 	}
 
@@ -368,12 +418,58 @@ func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 		content := a.streamBuf.String()
 
 		if content == "" {
-			// No text content — likely a tool-only response.
-			// Replace the "..." placeholder so the user doesn't think the app is stuck.
-			if a.streamToolUsed {
-				a.chatView.replaceLastAIMessage("Noted, captured in the intake fields.")
+			// No text content — tool-only response or empty reply.
+			if a.streamToolUsed && !a.followUpAttempted && a.session != nil && a.aiClient != nil && a.activeModel != "" {
+				// The AI called a tool but didn't include text. Remove the
+				// placeholder and trigger a follow-up turn so the AI
+				// summarizes progress and continues the conversation.
+				//
+				// Build the request with ephemeral messages so the internal
+				// instructions never appear in the session or checkpoints.
+				a.chatView.replaceLastAIMessage("")
+
+				followUp := "Summarize what you've captured so far. " +
+					"If any intake fields are still missing detail, continue probing on those. " +
+					"If all fields are resolved, present a concise synthesis and suggest next steps."
+				ephemeralMsgs := make([]ai.Message, len(a.session.Messages), len(a.session.Messages)+2)
+				copy(ephemeralMsgs, a.session.Messages)
+				ephemeralMsgs = append(ephemeralMsgs,
+					ai.Message{Role: "assistant", Content: "(acknowledged)"},
+					ai.Message{Role: "user", Content: followUp},
+				)
+
+				req := ai.CompletionRequest{
+					Model:     a.activeModel,
+					MaxTokens: 4096,
+					System:    a.session.SystemPrompt,
+					Messages:  ephemeralMsgs,
+					Tools:     a.session.Tools,
+				}
+				ch, err := a.aiClient.StreamWithRetry(a.streamCtx, req)
+				if err != nil {
+					a.chatView.AddMessage(ChatMessage{
+						Role:    RoleSystem,
+						Content: "✗ Follow-up failed: " + err.Error(),
+					})
+				} else {
+					a.streaming = true
+					a.streamBuf.Reset()
+					a.streamCh = ch
+					a.streamToolUsed = false
+					a.intakeJustCompleted = false
+					a.followUpAttempted = true
+					a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
+					return a, waitForStreamChunk(ch)
+				}
 			} else {
-				a.chatView.replaceLastAIMessage("…")
+				// The AI returned no content and no tool call. This typically
+				// means the provider returned an empty response or the
+				// connection closed unexpectedly.
+				a.chatView.replaceLastAIMessage("")
+				a.chatView.AddMessage(ChatMessage{
+					Role:    RoleSystem,
+					Content: "⚠ Received an empty response from the AI provider. Try sending your message again, or check your connection.",
+				})
 			}
 		}
 
@@ -391,6 +487,8 @@ func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 		a.streamBuf.Reset()
 		a.streamCh = nil
 		a.streamToolUsed = false
+		a.intakeJustCompleted = false
+		a.followUpAttempted = false
 		return a, nil
 	}
 
@@ -406,13 +504,28 @@ func (a App) handleToolUse(msg ToolUseMsg) (tea.Model, tea.Cmd) {
 	a.streamToolUsed = true
 	if msg.ToolName == "update_intake" {
 		if a.processIntakeToolUse(msg.ToolInput) {
+			a.intakeJustCompleted = true
+
+			// Transition session out of intake mode so subsequent
+			// messages don't restart the intake flow.
+			if a.session != nil {
+				a.session.Tools = nil
+			}
+
 			cmd := "/generate prd"
 			if a.ctx != nil && a.ctx.FeatureSlug != "" {
 				cmd = "/generate spec"
 			}
 			a.chatView.AddMessage(ChatMessage{
 				Role:    RoleSystem,
-				Content: fmt.Sprintf("✓ All intake fields resolved. Run %s when you're ready, or keep going if there's more to explore.", cmd),
+				Content: fmt.Sprintf(
+					"✓ All intake fields resolved.\n\n"+
+						"Next steps:\n"+
+						"  • %s — generate the first artifact\n"+
+						"  • Keep talking — refine answers, explore competitors, or dig into edge cases\n"+
+						"  • /feature new <name> — drill into a specific feature",
+					cmd,
+				),
 			})
 		}
 	}
@@ -558,6 +671,8 @@ func (a *App) autoCheckpoint() {
 }
 
 // ensureSession creates a conversation session if none exists.
+// If intake is already complete, a general advisor session is created
+// instead of restarting the intake flow.
 func (a *App) ensureSession() {
 	ctx := context.Background()
 
@@ -573,16 +688,27 @@ func (a *App) ensureSession() {
 		f, _ = a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
 	}
 
-	// Start an intake session by default.
-	a.session = ai.NewIntakeSession(p, f)
+	// Only start an intake session if intake hasn't been completed yet.
+	// Once intake is done, use a general advisor session to avoid
+	// re-asking intake questions.
+	intakeComplete := (f != nil && f.IntakeComplete) || (f == nil && p != nil && p.IntakeComplete)
+	if intakeComplete {
+		a.session = ai.NewGeneralSession(p, f)
+	} else {
+		a.session = ai.NewIntakeSession(p, f)
+	}
 
 	// Create a DB session record.
+	purpose := "intake"
+	if intakeComplete {
+		purpose = "conversation"
+	}
 	if p != nil {
 		var featureID *string
 		if f != nil {
 			featureID = &f.ID
 		}
-		dbSess, err := a.store.CreateSession(ctx, p.ID, featureID, "intake")
+		dbSess, err := a.store.CreateSession(ctx, p.ID, featureID, purpose)
 		if err == nil {
 			a.dbSession = dbSess
 			a.ctx.SessionID = dbSess.ID

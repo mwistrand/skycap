@@ -72,3 +72,24 @@ func TestBuildIntakeSystemPromptFeature(t *testing.T) {
 		t.Error("expected tool instruction")
 	}
 }
+
+func TestBuildSystemPromptEndsWithClosingConstraint(t *testing.T) {
+	prompt := BuildSystemPrompt(nil, nil)
+	if !strings.Contains(prompt, "MANDATORY") {
+		t.Error("expected closing constraint in system prompt")
+	}
+	// The closing constraint should appear after the persona.
+	personaIdx := strings.Index(prompt, "Skycap")
+	mandatoryIdx := strings.Index(prompt, "MANDATORY")
+	if mandatoryIdx < personaIdx {
+		t.Error("closing constraint should appear after persona")
+	}
+}
+
+func TestBuildIntakeSystemPromptEndsWithClosingConstraint(t *testing.T) {
+	p := &db.Product{Name: "TestApp"}
+	prompt := BuildIntakeSystemPrompt(p, nil)
+	if !strings.Contains(prompt, "MANDATORY") {
+		t.Error("expected closing constraint in intake system prompt")
+	}
+}

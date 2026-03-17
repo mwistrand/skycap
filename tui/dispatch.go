@@ -791,12 +791,20 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 			f, _ = a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
 		}
 
-		prompt := ai.BuildIntakeSystemPrompt(p, f)
+		// Restore the session with the correct prompt and tools based on
+		// whether intake has been completed.
+		intakeComplete := (f != nil && f.IntakeComplete) || (f == nil && p != nil && p.IntakeComplete)
+		var prompt string
 		var tools []ai.ToolDefinition
-		if f != nil {
-			tools = ai.FeatureIntakeTools()
+		if intakeComplete {
+			prompt = ai.BuildSystemPrompt(p, f)
 		} else {
-			tools = ai.ProductIntakeTools()
+			prompt = ai.BuildIntakeSystemPrompt(p, f)
+			if f != nil {
+				tools = ai.FeatureIntakeTools()
+			} else {
+				tools = ai.ProductIntakeTools()
+			}
 		}
 
 		a.session = ai.RestoreSession(prompt, tools, msgs)
@@ -814,7 +822,15 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 		if cp.Note.Valid {
 			label = fmt.Sprintf(" (%s)", cp.Note.String)
 		}
-		return sysMsg(fmt.Sprintf("Resumed from checkpoint%s with %d messages.", label, len(msgs)))
+
+		// If the last message was from the user, offer to continue
+		// so the AI can pick up where it left off.
+		resumeMsg := fmt.Sprintf("Resumed from checkpoint%s with %d messages.", label, len(msgs))
+		if len(msgs) > 0 && msgs[len(msgs)-1].Role == "user" {
+			a.pendingResumeContinue = true
+			resumeMsg += "\n\nYour last message was unanswered. Continue the conversation? (y/N)"
+		}
+		return sysMsg(resumeMsg)
 
 	case "history":
 		if a.dbSession == nil {

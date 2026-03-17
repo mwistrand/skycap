@@ -127,14 +127,15 @@ func (p *PromptInput) resizeToContent() {
 }
 
 // contentLines returns the number of visual lines the content occupies,
-// accounting for soft wraps.
+// accounting for soft wraps. The wrapping width must exclude the prompt/sigil
+// width, since the textarea reserves that space for the prompt function.
 func (p *PromptInput) contentLines() int {
 	val := p.input.Value()
 	if val == "" {
 		return 1
 	}
 
-	w := p.input.Width()
+	w := p.input.Width() - p.promptWidth
 	if w <= 0 {
 		return 1
 	}
@@ -183,7 +184,8 @@ func (p *PromptInput) updatePrompt() {
 	p.resizeToContent()
 }
 
-var (
-	StyleProductAccentText = StyleProductName
-	StyleFeatureAccentText = StyleFeatureName
-)
+// StyleProductAccentText is the accent style used for product names in the prompt.
+var StyleProductAccentText = StyleProductName
+
+// StyleFeatureAccentText is the accent style used for feature names in the prompt.
+var StyleFeatureAccentText = StyleFeatureName
