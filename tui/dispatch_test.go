@@ -743,3 +743,113 @@ func TestResetEmptyDatabase(t *testing.T) {
 	}
 }
 
+func TestProviderNoArgs(t *testing.T) {
+	app := newTestApp(t)
+	app.globalCfg.Anthropic.APIKey = "test-key"
+
+	result, handled := app.tryDispatchCommand("/provider")
+	if !handled {
+		t.Fatal("expected command to be handled")
+	}
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	msg := result.ChatMessages[0].Content
+	if !strings.Contains(msg, "anthropic") {
+		t.Errorf("expected anthropic in output: %q", msg)
+	}
+	if !strings.Contains(msg, "openai") {
+		t.Errorf("expected openai in output: %q", msg)
+	}
+}
+
+func TestProviderUnknown(t *testing.T) {
+	app := newTestApp(t)
+
+	result, _ := app.tryDispatchCommand("/provider foobar")
+	if result.Err == nil {
+		t.Fatal("expected error for unknown provider")
+	}
+	if !strings.Contains(result.Err.Error(), "unknown provider") {
+		t.Errorf("unexpected error: %v", result.Err)
+	}
+}
+
+func TestProviderNoAPIKey(t *testing.T) {
+	app := newTestApp(t)
+
+	result, _ := app.tryDispatchCommand("/provider openai")
+	if result.Err == nil {
+		t.Fatal("expected error for missing API key")
+	}
+	if !strings.Contains(result.Err.Error(), "no API key") {
+		t.Errorf("unexpected error: %v", result.Err)
+	}
+}
+
+func TestProviderSwitchWithDefaultModel(t *testing.T) {
+	app := newTestApp(t)
+	app.globalCfg.OpenAI.APIKey = "sk-test"
+	app.globalCfg.OpenAI.Model = "gpt-4o"
+
+	result, _ := app.tryDispatchCommand("/provider openai")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if app.activeProvider != "openai" {
+		t.Errorf("activeProvider = %q, want openai", app.activeProvider)
+	}
+	if app.activeModel != "gpt-4o" {
+		t.Errorf("activeModel = %q, want gpt-4o", app.activeModel)
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "gpt-4o") {
+		t.Errorf("expected model in message: %q", result.ChatMessages[0].Content)
+	}
+}
+
+func TestProviderSwitchWithoutDefaultModel(t *testing.T) {
+	app := newTestApp(t)
+	app.globalCfg.OpenAI.APIKey = "sk-test"
+	// No default model for OpenAI.
+
+	result, _ := app.tryDispatchCommand("/provider openai")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if app.activeProvider != "openai" {
+		t.Errorf("activeProvider = %q, want openai", app.activeProvider)
+	}
+	if app.activeModel != "" {
+		t.Errorf("activeModel = %q, want empty (should trigger model picker)", app.activeModel)
+	}
+	if result.Cmd == nil {
+		t.Error("expected Cmd to be set (for fetching models)")
+	}
+}
+
+func TestProviderSwitchOllama(t *testing.T) {
+	app := newTestApp(t)
+	app.globalCfg.Ollama.Model = "llama3.2"
+
+	result, _ := app.tryDispatchCommand("/provider ollama")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if app.activeProvider != "ollama" {
+		t.Errorf("activeProvider = %q, want ollama", app.activeProvider)
+	}
+	if app.activeModel != "llama3.2" {
+		t.Errorf("activeModel = %q, want llama3.2", app.activeModel)
+	}
+}
+
+func TestProviderNoConfig(t *testing.T) {
+	app := newTestApp(t)
+	app.globalCfg = nil
+
+	result, _ := app.tryDispatchCommand("/provider openai")
+	if result.Err == nil {
+		t.Fatal("expected error when no global config")
+	}
+}
+

@@ -314,6 +314,16 @@ func defaultCommandRegistry() []CommandEntry {
 			},
 		},
 		{
+			Name:        "provider",
+			Description: "Switch AI provider",
+			Subcommands: []CommandEntry{
+				{Name: "anthropic", Description: "Switch to Anthropic (Claude)"},
+				{Name: "openai", Description: "Switch to OpenAI (GPT)"},
+				{Name: "gemini", Description: "Switch to Google Gemini"},
+				{Name: "ollama", Description: "Switch to Ollama (local)"},
+			},
+		},
+		{
 			Name:        "session",
 			Description: "Manage AI sessions",
 			Subcommands: []CommandEntry{

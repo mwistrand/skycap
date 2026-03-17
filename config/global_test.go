@@ -270,3 +270,126 @@ func TestResolveAPIKeyFallsBackToFile(t *testing.T) {
 		t.Errorf("ResolveAPIKey = %q, want %q", got, "from-file")
 	}
 }
+
+func TestSupportedProviders(t *testing.T) {
+	providers := SupportedProviders()
+	if len(providers) != 4 {
+		t.Fatalf("expected 4 providers, got %d", len(providers))
+	}
+	expected := map[string]bool{"anthropic": true, "openai": true, "gemini": true, "ollama": true}
+	for _, p := range providers {
+		if !expected[p] {
+			t.Errorf("unexpected provider: %q", p)
+		}
+	}
+}
+
+func TestResolveAPIKeyForProvider(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Anthropic.APIKey = "ant-key"
+	cfg.OpenAI.APIKey = "oai-key"
+	cfg.Gemini.APIKey = "gem-key"
+
+	tests := []struct {
+		provider string
+		want     string
+	}{
+		{"anthropic", "ant-key"},
+		{"openai", "oai-key"},
+		{"gemini", "gem-key"},
+		{"ollama", ""},
+		{"unknown", ""},
+	}
+
+	for _, tt := range tests {
+		if got := cfg.ResolveAPIKeyForProvider(tt.provider); got != tt.want {
+			t.Errorf("ResolveAPIKeyForProvider(%q) = %q, want %q", tt.provider, got, tt.want)
+		}
+	}
+}
+
+func TestResolveModelForProvider(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Defaults.Provider = "anthropic"
+	cfg.Defaults.Model = "claude-sonnet-4-6"
+	cfg.Anthropic.Model = "claude-opus-4-6"
+	cfg.OpenAI.Model = "gpt-4o"
+
+	// Per-provider model takes precedence.
+	if got := cfg.ResolveModelForProvider("anthropic"); got != "claude-opus-4-6" {
+		t.Errorf("anthropic model = %q, want claude-opus-4-6", got)
+	}
+	if got := cfg.ResolveModelForProvider("openai"); got != "gpt-4o" {
+		t.Errorf("openai model = %q, want gpt-4o", got)
+	}
+
+	// Gemini has no per-provider model and is not the default provider.
+	if got := cfg.ResolveModelForProvider("gemini"); got != "" {
+		t.Errorf("gemini model = %q, want empty", got)
+	}
+
+	// Ollama has no per-provider model and is not the default provider.
+	if got := cfg.ResolveModelForProvider("ollama"); got != "" {
+		t.Errorf("ollama model = %q, want empty", got)
+	}
+}
+
+func TestResolveModelForProviderFallsBackToDefault(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Defaults.Provider = "openai"
+	cfg.Defaults.Model = "gpt-4o-mini"
+
+	// OpenAI is the default provider with no per-provider model; should fall back.
+	if got := cfg.ResolveModelForProvider("openai"); got != "gpt-4o-mini" {
+		t.Errorf("openai model = %q, want gpt-4o-mini (fallback to defaults.model)", got)
+	}
+
+	// Anthropic is NOT the default provider; should not fall back.
+	if got := cfg.ResolveModelForProvider("anthropic"); got != "" {
+		t.Errorf("anthropic model = %q, want empty (not default provider)", got)
+	}
+}
+
+func TestResolveModelForProviderUnknown(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Defaults.Model = "some-model"
+
+	if got := cfg.ResolveModelForProvider("unknown"); got != "" {
+		t.Errorf("ResolveModelForProvider(unknown) = %q, want empty", got)
+	}
+}
+
+func TestPerProviderModelRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Anthropic.Model = "claude-opus-4-6"
+	cfg.OpenAI.Model = "gpt-4o"
+	cfg.Gemini.Model = "gemini-2.5-pro"
+	cfg.Ollama.Model = "llama3.2"
+
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	loaded, err := loadGlobalFrom(dir)
+	if err != nil {
+		t.Fatalf("loadGlobalFrom: %v", err)
+	}
+
+	if loaded.Anthropic.Model != "claude-opus-4-6" {
+		t.Errorf("Anthropic.Model = %q", loaded.Anthropic.Model)
+	}
+	if loaded.OpenAI.Model != "gpt-4o" {
+		t.Errorf("OpenAI.Model = %q", loaded.OpenAI.Model)
+	}
+	if loaded.Gemini.Model != "gemini-2.5-pro" {
+		t.Errorf("Gemini.Model = %q", loaded.Gemini.Model)
+	}
+	if loaded.Ollama.Model != "llama3.2" {
+		t.Errorf("Ollama.Model = %q", loaded.Ollama.Model)
+	}
+}

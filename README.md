@@ -56,7 +56,8 @@ skycap version
 | `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
-| `/model list` | Open the model picker |
+| `/provider [<name>]` | Show or switch AI provider |
+| `/model [list\|<name>]` | Show, list, or switch models |
 | `/generate <type> [topic]` | Generate an artifact (see below) |
 | `/export <jira\|markdown> [path]` | Export artifacts |
 | `/clear` | Clear the chat view |
@@ -123,15 +124,19 @@ output_dir = "~/Documents/skycap" # default output directory
 
 [anthropic]
 api_key = "sk-ant-..."
+# model = "claude-opus-4-6"          # optional per-provider default model
 
 [openai]
 api_key = "sk-..."
+# model = "gpt-4o"
 
 [gemini]
 api_key = "your-gemini-api-key"
+# model = "gemini-2.5-pro"
 
 [ollama]
 base_url = "http://localhost:11434"
+# model = "llama3.2"
 
 [integrations.jira]
 base_url = "https://myorg.atlassian.net"

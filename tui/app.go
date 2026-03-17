@@ -29,6 +29,7 @@ type App struct {
 	modelPicker    *ModelPicker    // non-nil when the model picker overlay is active
 
 	// AI state.
+	activeProvider         string             // current provider (overrides config default)
 	activeModel            string             // current model (overrides config default)
 	aiClient               ai.Provider
 	session                *ai.ConversationSession
@@ -71,10 +72,12 @@ func NewApp(
 
 	// Create AI client based on configured provider.
 	var aiClient ai.Provider
+	var activeProvider string
 	var activeModel string
 	if globalCfg != nil {
+		activeProvider = globalCfg.ResolveProvider()
 		aiClient = newAIProvider(globalCfg)
-		activeModel = globalCfg.Defaults.Model
+		activeModel = globalCfg.ResolveModelForProvider(activeProvider)
 		if activeModel != "" {
 			cb.SetModel(activeModel)
 		}
@@ -92,8 +95,9 @@ func NewApp(
 		prompt:         prompt,
 		hintBar:        hintBar,
 		commandPalette: palette,
-		activeModel:  activeModel,
-		aiClient:     aiClient,
+		activeProvider: activeProvider,
+		activeModel:   activeModel,
+		aiClient:      aiClient,
 		streamBuf:    &strings.Builder{},
 		streamCtx:    streamCtx,
 		streamCancel: streamCancel,
@@ -315,9 +319,9 @@ func (a App) handleModelsLoaded(msg ModelsLoadedMsg) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 
-	provider := "anthropic"
-	if a.globalCfg != nil {
-		provider = a.globalCfg.ResolveProvider()
+	provider := a.activeProvider
+	if provider == "" {
+		provider = "anthropic"
 	}
 
 	a.modelPicker = NewModelPicker(msg.Models, a.activeModel, provider, a.width, a.chatViewHeight())
@@ -820,11 +824,17 @@ func (a *App) layout() {
 	a.hintBar.SetWidth(a.width)
 }
 
-// newAIProvider creates an AI provider based on the global config.
+// newAIProvider creates an AI provider based on the global config's default provider.
 // Returns nil if no API key is available for the configured provider.
 func newAIProvider(cfg *config.GlobalConfig) ai.Provider {
-	provider := cfg.ResolveProvider()
-	model := cfg.Defaults.Model
+	return newAIProviderForName(cfg, cfg.ResolveProvider())
+}
+
+// newAIProviderForName creates an AI provider for the given provider name.
+// The model is resolved from per-provider config, falling back to defaults.
+// Returns nil if no API key is available.
+func newAIProviderForName(cfg *config.GlobalConfig, provider string) ai.Provider {
+	model := cfg.ResolveModelForProvider(provider)
 
 	switch provider {
 	case "openai":

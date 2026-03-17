@@ -74,6 +74,8 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 		return a.handleInitCmd(ctx, args)
 	case "model":
 		return a.handleModelCmd(ctx, args)
+	case "provider":
+		return a.handleProviderCmd(ctx, args)
 	case "help":
 		return a.handleHelpCmd(args)
 	case "exit":
@@ -1025,9 +1027,9 @@ func (a *App) handleModelCmd(_ context.Context, args []string) *CommandResult {
 		return &CommandResult{Err: fmt.Errorf("no AI provider configured — run 'skycap setup'")}
 	}
 
-	provider := "anthropic"
-	if a.globalCfg != nil {
-		provider = a.globalCfg.ResolveProvider()
+	provider := a.activeProvider
+	if provider == "" {
+		provider = "anthropic"
 	}
 
 	// /model (no args) — show current model.
@@ -1054,11 +1056,85 @@ func (a *App) handleModelCmd(_ context.Context, args []string) *CommandResult {
 	return sysMsg(fmt.Sprintf("Switched to model: %s", newModel))
 }
 
+// handleProviderCmd switches the active AI provider.
+func (a *App) handleProviderCmd(_ context.Context, args []string) *CommandResult {
+	if a.globalCfg == nil {
+		return &CommandResult{Err: fmt.Errorf("no global config — run 'skycap setup'")}
+	}
+
+	// /provider (no args) — show all providers with availability.
+	if len(args) == 0 {
+		current := a.activeProvider
+		if current == "" {
+			current = a.globalCfg.ResolveProvider()
+		}
+		var lines []string
+		for _, p := range config.SupportedProviders() {
+			marker := "  "
+			if p == current {
+				marker = "▸ "
+			}
+			status := "available"
+			if p != "ollama" && a.globalCfg.ResolveAPIKeyForProvider(p) == "" {
+				status = "no API key"
+			}
+			lines = append(lines, fmt.Sprintf("  %s%-10s  %s", marker, p, status))
+		}
+		return sysMsg("Providers:\n" + strings.Join(lines, "\n") + "\n\nUsage: /provider <name>")
+	}
+
+	name := strings.ToLower(args[0])
+
+	// Validate provider name.
+	valid := false
+	for _, p := range config.SupportedProviders() {
+		if p == name {
+			valid = true
+			break
+		}
+	}
+	if !valid {
+		return &CommandResult{Err: fmt.Errorf("unknown provider %q — supported: anthropic, openai, gemini, ollama", name)}
+	}
+
+	// Check API key (Ollama doesn't need one).
+	if name != "ollama" && a.globalCfg.ResolveAPIKeyForProvider(name) == "" {
+		return &CommandResult{Err: fmt.Errorf("no API key configured for %s. Add it to config.toml or set the SKYCAP_%s_API_KEY environment variable",
+			name, strings.ToUpper(name))}
+	}
+
+	// Create a new AI client for the selected provider.
+	client := newAIProviderForName(a.globalCfg, name)
+	if client == nil {
+		return &CommandResult{Err: fmt.Errorf("failed to create %s client — check your configuration", name)}
+	}
+
+	a.aiClient = client
+	a.activeProvider = name
+
+	// Check for a per-provider default model.
+	defaultModel := a.globalCfg.ResolveModelForProvider(name)
+	if defaultModel != "" {
+		a.activeModel = defaultModel
+		a.contextBar.SetModel(defaultModel)
+		return sysMsg(fmt.Sprintf("Switched to provider: %s (model: %s)", name, defaultModel))
+	}
+
+	// No default model — fetch models and open the picker.
+	a.activeModel = ""
+	a.contextBar.SetModel("")
+	return &CommandResult{
+		ChatMessages: []ChatMessage{{Role: RoleSystem, Content: fmt.Sprintf("Switched to provider: %s. Loading models...", name)}},
+		Cmd:          fetchModelsCmd(client),
+	}
+}
+
 // handleHelpCmd shows help text.
 func (a *App) handleHelpCmd(args []string) *CommandResult {
 	help := `Available commands:
   /product <new|open|list|info>   Manage products
   /feature <new|open|list|info>   Manage features
+  /provider [<name>]              Switch AI provider
   /model [list|<name>]            Show, list, or switch models
   /session <start|checkpoint|resume|history|reset>
   /reset [product] [feature]      Delete data (requires confirm)

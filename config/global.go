@@ -24,11 +24,13 @@ type GlobalConfig struct {
 // AnthropicConfig holds Anthropic API credentials.
 type AnthropicConfig struct {
 	APIKey string `toml:"api_key"`
+	Model  string `toml:"model,omitempty"`
 }
 
 // OpenAIConfig holds OpenAI API credentials.
 type OpenAIConfig struct {
 	APIKey string `toml:"api_key"`
+	Model  string `toml:"model,omitempty"`
 }
 
 // DefaultsConfig holds default preferences for new projects.
@@ -41,11 +43,13 @@ type DefaultsConfig struct {
 // GeminiConfig holds Google Gemini API credentials.
 type GeminiConfig struct {
 	APIKey string `toml:"api_key"`
+	Model  string `toml:"model,omitempty"`
 }
 
 // OllamaConfig holds Ollama connection settings.
 type OllamaConfig struct {
 	BaseURL string `toml:"base_url"`
+	Model   string `toml:"model,omitempty"`
 }
 
 // IntegrationsConfig holds third-party integration credentials.
@@ -196,6 +200,57 @@ func (c *GlobalConfig) ResolveGeminiAPIKey() string {
 		return key
 	}
 	return c.Gemini.APIKey
+}
+
+// SupportedProviders returns the list of all supported provider names.
+func SupportedProviders() []string {
+	return []string{"anthropic", "openai", "gemini", "ollama"}
+}
+
+// ResolveAPIKeyForProvider returns the API key for the given provider,
+// preferring environment variables over config values.
+func (c *GlobalConfig) ResolveAPIKeyForProvider(provider string) string {
+	switch provider {
+	case "anthropic":
+		return c.ResolveAPIKey()
+	case "openai":
+		return c.ResolveOpenAIAPIKey()
+	case "gemini":
+		return c.ResolveGeminiAPIKey()
+	case "ollama":
+		return "" // Ollama doesn't use API keys
+	default:
+		return ""
+	}
+}
+
+// ResolveModelForProvider returns the configured default model for the given
+// provider. It checks the provider-specific model field first, then falls
+// back to defaults.model only if the provider matches the default provider.
+func (c *GlobalConfig) ResolveModelForProvider(provider string) string {
+	switch provider {
+	case "anthropic":
+		if c.Anthropic.Model != "" {
+			return c.Anthropic.Model
+		}
+	case "openai":
+		if c.OpenAI.Model != "" {
+			return c.OpenAI.Model
+		}
+	case "gemini":
+		if c.Gemini.Model != "" {
+			return c.Gemini.Model
+		}
+	case "ollama":
+		if c.Ollama.Model != "" {
+			return c.Ollama.Model
+		}
+	}
+	// Fall back to defaults.model only if this is the default provider.
+	if c.ResolveProvider() == provider && c.Defaults.Model != "" {
+		return c.Defaults.Model
+	}
+	return ""
 }
 
 // ResolveOllamaBaseURL returns the Ollama base URL, preferring the environment variable
