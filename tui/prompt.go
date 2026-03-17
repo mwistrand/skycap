@@ -90,7 +90,7 @@ func (p *PromptInput) Height() int {
 // Update handles key events. Returns a SubmitMsg on Enter.
 func (p *PromptInput) Update(msg tea.Msg) (*PromptInput, tea.Cmd) {
 	if keyMsg, ok := msg.(tea.KeyMsg); ok {
-		if keyMsg.Type == tea.KeyEnter {
+		if keyMsg.Type == tea.KeyEnter && !keyMsg.Alt {
 			text := strings.TrimSpace(p.input.Value())
 			if text == "" {
 				return p, nil

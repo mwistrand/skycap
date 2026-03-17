@@ -198,6 +198,19 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case ToolUseMsg:
 		return a.handleToolUse(msg)
+
+	case streamReadyMsg:
+		if msg.Err != nil {
+			a.streaming = false
+			a.chatView.replaceLastAIMessage("")
+			a.chatView.AddMessage(ChatMessage{
+				Role:    RoleSystem,
+				Content: "✗ " + msg.Err.Error(),
+			})
+			return a, nil
+		}
+		a.streamCh = msg.Ch
+		return a, waitForStreamChunk(msg.Ch)
 	}
 
 	// Don't delegate to sub-models while picker is active.
@@ -370,21 +383,17 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 				return a, nil
 			}
 
-			req := a.session.ToRequest(a.activeModel)
-			ch, err := a.aiClient.StreamWithRetry(a.streamCtx, req)
-			if err != nil {
-				a.chatView.AddMessage(ChatMessage{
-					Role:    RoleSystem,
-					Content: "✗ " + err.Error(),
-				})
-				return a, nil
-			}
-
 			a.streaming = true
 			a.streamBuf.Reset()
-			a.streamCh = ch
 			a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
-			return a, waitForStreamChunk(ch)
+
+			req := a.session.ToRequest(a.activeModel)
+			client := a.aiClient
+			ctx := a.streamCtx
+			return a, func() tea.Msg {
+				ch, err := client.StreamWithRetry(ctx, req)
+				return streamReadyMsg{Ch: ch, Err: err}
+			}
 		}
 		// Any other input — acknowledge and let them type normally.
 		a.chatView.AddMessage(ChatMessage{
@@ -420,24 +429,19 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 
 	a.session.AddUser(msg.Text)
 
-	req := a.session.ToRequest(a.activeModel)
-
-	ch, err := a.aiClient.StreamWithRetry(a.streamCtx, req)
-	if err != nil {
-		a.chatView.AddMessage(ChatMessage{
-			Role:    RoleSystem,
-			Content: "✗ " + err.Error(),
-		})
-		return a, nil
-	}
-
+	// Mark as streaming and show placeholder immediately. The actual API
+	// call runs asynchronously so the view renders the user message first.
 	a.streaming = true
 	a.streamBuf.Reset()
-	a.streamCh = ch
-	// Add a placeholder AI message that will be updated as tokens arrive.
 	a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
 
-	return a, waitForStreamChunk(ch)
+	req := a.session.ToRequest(a.activeModel)
+	client := a.aiClient
+	ctx := a.streamCtx
+	return a, func() tea.Msg {
+		ch, err := client.StreamWithRetry(ctx, req)
+		return streamReadyMsg{Ch: ch, Err: err}
+	}
 }
 
 // handleStreamToken processes a chunk from the streaming AI response.

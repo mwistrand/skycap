@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -89,4 +90,43 @@ func TestWaitForStreamChunkUsage(t *testing.T) {
 var (
 	_ tea.Msg = StreamTokenMsg{}
 	_ tea.Msg = ToolUseMsg{}
+	_ tea.Msg = streamReadyMsg{}
 )
+
+func TestStreamReadyMsgErrorClearsStreaming(t *testing.T) {
+	app := newTestApp(t)
+	app.streaming = true
+	app.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
+
+	msg := streamReadyMsg{Err: errors.New("overloaded")}
+	result, cmd := app.Update(msg)
+	updated := result.(App)
+
+	if updated.streaming {
+		t.Error("expected streaming = false after error")
+	}
+	if cmd != nil {
+		t.Error("expected nil cmd after error")
+	}
+	last := updated.chatView.messages[len(updated.chatView.messages)-1]
+	if last.Role != RoleSystem {
+		t.Errorf("expected system message, got %q", last.Role)
+	}
+}
+
+func TestStreamReadyMsgSuccessSetsChannel(t *testing.T) {
+	app := newTestApp(t)
+	app.streaming = true
+
+	ch := make(chan ai.StreamChunk, 1)
+	msg := streamReadyMsg{Ch: ch}
+	result, cmd := app.Update(msg)
+	updated := result.(App)
+
+	if updated.streamCh != ch {
+		t.Error("expected streamCh to be set")
+	}
+	if cmd == nil {
+		t.Error("expected non-nil cmd to read from stream")
+	}
+}

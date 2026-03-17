@@ -1,6 +1,10 @@
 package tui
 
-import "time"
+import (
+	"time"
+
+	"github.com/mwistrand/skycap/ai"
+)
 
 // MessageRole determines how a chat message is rendered.
 type MessageRole string
@@ -23,4 +27,10 @@ type ChatMessage struct {
 // SubmitMsg is emitted by the prompt when the user presses Enter.
 type SubmitMsg struct {
 	Text string
+}
+
+// streamReadyMsg is emitted when the async StreamWithRetry call completes.
+type streamReadyMsg struct {
+	Ch  <-chan ai.StreamChunk
+	Err error
 }

@@ -68,6 +68,12 @@ func runTUI() error {
 	app := tui.NewApp(appCtx, store, globalCfg, projectCfg)
 	p := tea.NewProgram(app, tea.WithAltScreen())
 
+	// Enable the Kitty keyboard protocol (flags=1: disambiguate escape
+	// codes) so terminals like Ghostty send distinct sequences for
+	// modified keys such as Shift+Enter.
+	os.Stdout.WriteString("\x1b[>1u")
+	defer os.Stdout.WriteString("\x1b[<u")
+
 	// Handle OS signals for graceful shutdown.
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)

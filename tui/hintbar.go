@@ -1,6 +1,11 @@
 package tui
 
-import "strings"
+import (
+	"runtime"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+)
 
 // HintBar shows available commands at the bottom of the TUI.
 type HintBar struct {
@@ -25,11 +30,16 @@ func (h *HintBar) SetWidth(w int) {
 
 // View renders the hint bar.
 func (h *HintBar) View() string {
+	newlineHint := "Alt+Enter newline"
+	if runtime.GOOS == "darwin" {
+		newlineHint = "Option+Enter newline"
+	}
+
 	var hints []string
 	if h.inFeatureMode {
-		hints = []string{"Alt+Enter newline", "/feature", "/generate", "/model", "/session", "/product", "/status", "/help"}
+		hints = []string{newlineHint, "/feature", "/generate", "/model", "/session", "/product", "/status", "/help"}
 	} else {
-		hints = []string{"Alt+Enter newline", "/product", "/feature", "/generate", "/model", "/session", "/status", "/help"}
+		hints = []string{newlineHint, "/product", "/feature", "/generate", "/model", "/session", "/status", "/help"}
 	}
 
 	var styled []string
@@ -38,5 +48,6 @@ func (h *HintBar) View() string {
 	}
 
 	content := "  " + strings.Join(styled, StyleHintSep.Render("  ·  "))
-	return StyleHintBar.Width(h.width).Render(content)
+	return StyleHintBar.Width(h.width).MaxHeight(1).
+		Render(lipgloss.NewStyle().MaxWidth(h.width).Render(content))
 }

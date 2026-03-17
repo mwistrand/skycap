@@ -141,6 +141,20 @@ func TestSubmitEmptyNoOp(t *testing.T) {
 	}
 }
 
+func TestAltEnterDoesNotSubmit(t *testing.T) {
+	p := NewPromptInput()
+	p.SetWidth(80)
+	p.input.SetValue("hello world")
+
+	_, cmd := p.Update(tea.KeyMsg{Type: tea.KeyEnter, Alt: true})
+	if cmd != nil {
+		msg := cmd()
+		if _, ok := msg.(SubmitMsg); ok {
+			t.Error("Alt+Enter should not produce a SubmitMsg")
+		}
+	}
+}
+
 func TestPromptSigilContinuationIndent(t *testing.T) {
 	p := NewPromptInput()
 	p.SetProduct("MyApp")
