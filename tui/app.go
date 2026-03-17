@@ -21,11 +21,12 @@ type App struct {
 	globalCfg  *config.GlobalConfig
 	projectCfg *config.ProjectConfig
 
-	contextBar  ContextBar
-	chatView    ChatView
-	prompt      PromptInput
-	hintBar     HintBar
-	modelPicker *ModelPicker // non-nil when the model picker overlay is active
+	contextBar     ContextBar
+	chatView       ChatView
+	prompt         PromptInput
+	hintBar        HintBar
+	commandPalette *CommandPalette // slash-command autocomplete
+	modelPicker    *ModelPicker    // non-nil when the model picker overlay is active
 
 	// AI state.
 	activeModel            string             // current model (overrides config default)
@@ -59,6 +60,7 @@ func NewApp(
 	chat := NewChatView(80, 20)
 	prompt := NewPromptInput()
 	hintBar := NewHintBar()
+	palette := NewCommandPalette()
 
 	if appCtx != nil && appCtx.ProductSlug != "" {
 		if p, err := store.GetProduct(context.Background(), appCtx.ProductSlug); err == nil && p != nil {
@@ -85,10 +87,11 @@ func NewApp(
 		store:        store,
 		globalCfg:    globalCfg,
 		projectCfg:   projectCfg,
-		contextBar:   cb,
-		chatView:     chat,
-		prompt:       prompt,
-		hintBar:      hintBar,
+		contextBar:     cb,
+		chatView:       chat,
+		prompt:         prompt,
+		hintBar:        hintBar,
+		commandPalette: palette,
 		activeModel:  activeModel,
 		aiClient:     aiClient,
 		streamBuf:    &strings.Builder{},
@@ -146,6 +149,42 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyCtrlC:
 			a.streamCancel()
 			return a, tea.Quit
+		case tea.KeyEsc:
+			if a.commandPalette.Visible() {
+				a.commandPalette.Dismiss()
+				return a, nil
+			}
+		case tea.KeyUp:
+			if a.commandPalette.Visible() {
+				a.commandPalette.MoveUp()
+				return a, nil
+			}
+		case tea.KeyDown:
+			if a.commandPalette.Visible() {
+				a.commandPalette.MoveDown()
+				return a, nil
+			}
+		case tea.KeyTab:
+			if a.commandPalette.Visible() {
+				a.completePalette()
+				return a, nil
+			}
+		case tea.KeyEnter:
+			if a.commandPalette.Visible() {
+				completed, _ := a.commandPalette.Complete()
+				input := a.prompt.input.Value()
+				if completed != "" && input == completed {
+					// Input already matches; submit the command.
+					a.commandPalette.DismissFor(completed)
+					a.prompt.input.Reset()
+					a.prompt.resizeToContent()
+					a.layout()
+					return a, func() tea.Msg { return SubmitMsg{Text: input} }
+				}
+				// Input is partial; complete like Tab.
+				a.completePalette()
+				return a, nil
+			}
 		}
 
 	case SubmitMsg:
@@ -174,7 +213,12 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	a.prompt = *p
 	cmds = append(cmds, cmd)
 
-	if a.ready && a.prompt.Height() != prevH {
+	// Update command palette based on current input.
+	prevPaletteH := a.commandPalette.Height()
+	a.commandPalette.Update(a.prompt.input.Value())
+	newPaletteH := a.commandPalette.Height()
+
+	if a.ready && (a.prompt.Height() != prevH || newPaletteH != prevPaletteH) {
 		a.layout()
 	}
 
@@ -225,6 +269,9 @@ func (a App) View() string {
 		addLines(a.modelPicker.View())
 	} else {
 		addLines(a.chatView.View())
+	}
+	if a.commandPalette.Visible() {
+		addLines(a.commandPalette.View())
 	}
 	addLines(sep)
 	addLines(" " + a.prompt.View())
@@ -280,7 +327,8 @@ func (a App) handleModelSelected(msg ModelSelectedMsg) (tea.Model, tea.Cmd) {
 func (a *App) chatViewHeight() int {
 	const fixedChrome = 5
 	promptHeight := a.prompt.Height()
-	h := a.height - fixedChrome - promptHeight
+	paletteHeight := a.commandPalette.Height()
+	h := a.height - fixedChrome - promptHeight - paletteHeight
 	if h < 1 {
 		h = 1
 	}
@@ -293,6 +341,9 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 	if a.streaming {
 		return a, nil
 	}
+
+	// Dismiss the palette on submit.
+	a.commandPalette.Dismiss()
 
 	result, handled := a.tryDispatchCommand(msg.Text)
 	if handled {
@@ -717,6 +768,24 @@ func (a *App) ensureSession() {
 	}
 }
 
+// completePalette fills in the selected palette entry into the prompt input.
+// If the entry is a leaf (no subcommands), the palette is dismissed.
+func (a *App) completePalette() {
+	completed, leaf := a.commandPalette.Complete()
+	if completed == "" {
+		return
+	}
+	a.prompt.input.SetValue(completed)
+	a.prompt.input.CursorEnd()
+	a.prompt.resizeToContent()
+	if leaf {
+		a.commandPalette.DismissFor(completed)
+	} else {
+		a.commandPalette.Update(completed)
+	}
+	a.layout()
+}
+
 // layout recalculates sub-component sizes based on the current terminal dimensions.
 func (a *App) layout() {
 	// title(1) + context(1) + headerSep(1) + promptSep(1) + hints(1) = 5
@@ -726,13 +795,24 @@ func (a *App) layout() {
 	a.prompt.SetWidth(a.width - 2) // -2 for left padding in View
 
 	promptHeight := a.prompt.Height()
-	chatHeight := a.height - fixedChrome - promptHeight
+
+	// Cap the palette so it never pushes the prompt off-screen.
+	// Reserve at least 3 lines for the chat viewport.
+	maxPalette := a.height - fixedChrome - promptHeight - 3
+	if maxPalette < 0 {
+		maxPalette = 0
+	}
+	a.commandPalette.SetMaxVisible(maxPalette)
+
+	paletteHeight := a.commandPalette.Height()
+	chatHeight := a.height - fixedChrome - promptHeight - paletteHeight
 	if chatHeight < 1 {
 		chatHeight = 1
 	}
 
 	a.contextBar.SetWidth(a.width)
 	a.chatView.SetSize(a.width, chatHeight)
+	a.commandPalette.SetWidth(a.width)
 	a.hintBar.SetWidth(a.width)
 }
 

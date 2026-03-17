@@ -56,11 +56,14 @@ skycap version
 | `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
+| `/model list` | Open the model picker |
 | `/generate <type> [topic]` | Generate an artifact (see below) |
 | `/export <jira\|markdown> [path]` | Export artifacts |
 | `/clear` | Clear the chat view |
 | `/help` | List available commands |
 | `/exit` | Exit the terminal UI |
+
+Typing `/` in the prompt opens an autocomplete palette. Use the arrow keys to navigate, Tab or Enter to complete, and Escape to dismiss.
 
 ### AI-guided intake
 
