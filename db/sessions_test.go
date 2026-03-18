@@ -195,3 +195,30 @@ func TestDeleteSession(t *testing.T) {
 		t.Errorf("expected nil checkpoint, got %+v", cp)
 	}
 }
+
+func TestUpdateCheckpointSummary(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	p, _ := store.CreateProduct(ctx, "skycap", "Skycap", "")
+	sess, _ := store.CreateSession(ctx, p.ID, nil, "intake")
+	msgs := json.RawMessage(`[{"role":"user","content":"hello"}]`)
+	cp, _ := store.SaveCheckpoint(ctx, sess.ID, "", msgs)
+
+	// Summary should be null initially.
+	loaded, _ := store.GetLatestCheckpoint(ctx, sess.ID)
+	if loaded.Summary.Valid {
+		t.Errorf("expected null summary, got %q", loaded.Summary.String)
+	}
+
+	// Update summary.
+	if err := store.UpdateCheckpointSummary(ctx, cp.ID, "This is a recap."); err != nil {
+		t.Fatalf("UpdateCheckpointSummary: %v", err)
+	}
+
+	// Reload and verify.
+	loaded, _ = store.GetLatestCheckpoint(ctx, sess.ID)
+	if !loaded.Summary.Valid || loaded.Summary.String != "This is a recap." {
+		t.Errorf("expected summary 'This is a recap.', got %v", loaded.Summary)
+	}
+}

@@ -722,7 +722,7 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 	}
 
 	if len(args) == 0 {
-		return &CommandResult{Err: fmt.Errorf("usage: /session <start|list|checkpoint|resume|delete|history|reset>")}
+		return &CommandResult{Err: fmt.Errorf("usage: /session <start|list|recap|checkpoint|resume|delete|history|reset>")}
 	}
 
 	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
@@ -897,6 +897,9 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 		}
 		return sysMsg(msg)
 
+	case "recap":
+		return a.handleSessionRecap(ctx, args, p)
+
 	case "reset":
 		a.session = nil
 		a.dbSession = nil
@@ -991,6 +994,119 @@ func (a *App) handleSessionDelete(ctx context.Context, args []string, p *db.Prod
 		label += " (" + ss.FeatureName + ")"
 	}
 	return sysMsg(fmt.Sprintf("Deleted session %d: %s", idx, label))
+}
+
+// RecapLoadedMsg carries the result of an async AI recap request.
+type RecapLoadedMsg struct {
+	Summary      string
+	CheckpointID string
+	Err          error
+}
+
+// recapSystemPrompt is the focused prompt sent to the AI for generating a session recap.
+const recapSystemPrompt = `Summarize this product-discovery conversation concisely. Structure your response as:
+1. One sentence on the overall topic.
+2. "Resolved:" — list what's been established, with brief specifics.
+3. "Still open:" — list what's unresolved or was left mid-discussion.
+Keep it under 150 words. Do not ask questions or continue the conversation.`
+
+// handleSessionRecap generates an AI-powered recap of a session.
+// Usage: /session recap [index]
+func (a *App) handleSessionRecap(ctx context.Context, args []string, p *db.Product) *CommandResult {
+	// Resolve which session to recap.
+	var targetSession *db.Session
+	if len(args) > 1 {
+		idx, err := strconv.Atoi(args[1])
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("invalid session index: %s", args[1])}
+		}
+		summaries, err := a.store.ListSessionsWithSummary(ctx, p.ID)
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("list sessions: %w", err)}
+		}
+		if idx < 1 || idx > len(summaries) {
+			return &CommandResult{Err: fmt.Errorf("session index %d out of range (1–%d)", idx, len(summaries))}
+		}
+		sess := summaries[idx-1].Session
+		targetSession = &sess
+	} else if a.dbSession != nil {
+		targetSession = a.dbSession
+	} else {
+		sessions, _ := a.store.ListSessions(ctx, p.ID, nil)
+		if len(sessions) == 0 {
+			return &CommandResult{Err: fmt.Errorf("no sessions found — run /session start")}
+		}
+		targetSession = &sessions[0]
+	}
+
+	cp, err := a.store.GetLatestCheckpoint(ctx, targetSession.ID)
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("get checkpoint: %w", err)}
+	}
+	if cp == nil {
+		return &CommandResult{Err: fmt.Errorf("no checkpoints found for this session")}
+	}
+
+	// Return cached summary if available.
+	if cp.Summary.Valid && cp.Summary.String != "" {
+		return a.formatRecapResult(cp.Summary.String, targetSession)
+	}
+
+	// AI client required for generating a new recap.
+	if a.aiClient == nil || a.activeModel == "" {
+		return &CommandResult{Err: fmt.Errorf("no AI provider configured — run /provider <name>")}
+	}
+
+	// Launch async AI call.
+	client := a.aiClient
+	model := a.activeModel
+	messages := cp.Messages
+	cpID := cp.ID
+
+	cmd := func() tea.Msg {
+		msgs, err := ai.UnmarshalMessages(messages)
+		if err != nil {
+			return RecapLoadedMsg{Err: err}
+		}
+
+		// Build a minimal request with the conversation history and recap prompt.
+		var reqMsgs []ai.Message
+		for _, m := range msgs {
+			reqMsgs = append(reqMsgs, ai.Message{Role: m.Role, Content: m.Content})
+		}
+		reqMsgs = append(reqMsgs, ai.Message{
+			Role:    "user",
+			Content: "Please provide a recap of this conversation.",
+		})
+
+		req := ai.CompletionRequest{
+			Model:     model,
+			MaxTokens: 512,
+			System:    recapSystemPrompt,
+			Messages:  reqMsgs,
+		}
+
+		result, err := client.Complete(context.Background(), req)
+		return RecapLoadedMsg{Summary: result, CheckpointID: cpID, Err: err}
+	}
+
+	return &CommandResult{
+		ChatMessages: []ChatMessage{{Role: RoleSystem, Content: "Generating recap..."}},
+		Cmd:          cmd,
+	}
+}
+
+// formatRecapResult builds the styled recap card.
+func (a *App) formatRecapResult(summary string, session *db.Session) *CommandResult {
+	var sb strings.Builder
+	sb.WriteString("Session recap\n\n")
+	sb.WriteString(fmt.Sprintf("  %s · started %s · last active %s\n\n",
+		session.Purpose,
+		timeAgo(time.Since(session.StartedAt)),
+		timeAgo(time.Since(session.LastActive))))
+	sb.WriteString("  " + strings.ReplaceAll(strings.TrimSpace(summary), "\n", "\n  "))
+	sb.WriteString("\n\n  Pick up here → /session resume")
+	return sysMsg(sb.String())
 }
 
 // handleResetCmd handles /reset with confirmation via the "confirm" keyword.
@@ -1267,7 +1383,7 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
   /feature <new|open|list|info>   Manage features
   /provider [<name>]              Switch AI provider
   /model [list|<name>]            Show, list, or switch models
-  /session <start|list|checkpoint|resume|delete|history|reset>
+  /session <start|list|recap|checkpoint|resume|delete|history|reset>
   /reset [product] [feature]      Delete data (requires confirm)
   /generate <prd|competitive|glossary|spec|stories|deep-dive>
   /export <jira|markdown>

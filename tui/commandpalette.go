@@ -329,6 +329,7 @@ func defaultCommandRegistry() []CommandEntry {
 			Subcommands: []CommandEntry{
 				{Name: "start", Description: "Start a new session"},
 				{Name: "list", Description: "List all sessions"},
+				{Name: "recap", Description: "AI-powered session summary"},
 				{Name: "checkpoint", Description: "Save current session state"},
 				{Name: "resume", Description: "Resume from a checkpoint"},
 				{Name: "delete", Description: "Delete a session"},

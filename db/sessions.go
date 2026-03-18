@@ -103,13 +103,13 @@ func (s *SQLiteStore) SaveCheckpoint(ctx context.Context, sessionID string, note
 // GetLatestCheckpoint returns the most recent checkpoint for a session, or (nil, nil) if none.
 func (s *SQLiteStore) GetLatestCheckpoint(ctx context.Context, sessionID string) (*Checkpoint, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT id, session_id, note, messages, created_at
+		`SELECT id, session_id, note, messages, summary, created_at
 		 FROM checkpoints WHERE session_id = ? ORDER BY created_at DESC LIMIT 1`, sessionID,
 	)
 
 	var cp Checkpoint
 	var msgs string
-	err := row.Scan(&cp.ID, &cp.SessionID, &cp.Note, &msgs, &cp.CreatedAt)
+	err := row.Scan(&cp.ID, &cp.SessionID, &cp.Note, &msgs, &cp.Summary, &cp.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -118,6 +118,17 @@ func (s *SQLiteStore) GetLatestCheckpoint(ctx context.Context, sessionID string)
 	}
 	cp.Messages = json.RawMessage(msgs)
 	return &cp, nil
+}
+
+// UpdateCheckpointSummary sets the cached AI summary for a checkpoint.
+func (s *SQLiteStore) UpdateCheckpointSummary(ctx context.Context, checkpointID, summary string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE checkpoints SET summary = ? WHERE id = ?`, summary, checkpointID,
+	)
+	if err != nil {
+		return fmt.Errorf("update checkpoint summary: %w", err)
+	}
+	return nil
 }
 
 // ListSessionsWithSummary returns all sessions for a product (across all features)

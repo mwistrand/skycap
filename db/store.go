@@ -38,6 +38,8 @@ type Store interface {
 	ListSessionsWithSummary(ctx context.Context, productID string) ([]SessionSummary, error)
 	// DeleteSession removes a session and all its checkpoints.
 	DeleteSession(ctx context.Context, sessionID string) error
+	// UpdateCheckpointSummary sets the cached AI summary for a checkpoint.
+	UpdateCheckpointSummary(ctx context.Context, checkpointID, summary string) error
 
 	// RecordArtifact records a generated artifact for a product, optionally scoped to a feature.
 	RecordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string) (*Artifact, error)

@@ -156,6 +156,21 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.modelPicker = nil
 		return a, nil
 
+	case RecapLoadedMsg:
+		if msg.Err != nil {
+			a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: fmt.Sprintf("✗ Recap failed: %v", msg.Err)})
+			return a, nil
+		}
+		// Cache the summary.
+		if msg.CheckpointID != "" {
+			_ = a.store.UpdateCheckpointSummary(context.Background(), msg.CheckpointID, msg.Summary)
+		}
+		a.chatView.AddMessage(ChatMessage{
+			Role:    RoleSystem,
+			Content: "Session recap\n\n  " + strings.ReplaceAll(strings.TrimSpace(msg.Summary), "\n", "\n  ") + "\n\n  Pick up here → /session resume",
+		})
+		return a, nil
+
 	case tea.KeyMsg:
 		// When the model picker is active, delegate all keys to it.
 		if a.modelPicker != nil {

@@ -1100,3 +1100,156 @@ func TestSessionListWithFeature(t *testing.T) {
 	}
 }
 
+func TestSessionRecapCached(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+
+	sess, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	msgs, _ := json.Marshal([]map[string]string{
+		{"role": "user", "content": "hello"},
+		{"role": "assistant", "content": "hi there"},
+	})
+	cp, _ := app.store.SaveCheckpoint(ctx(), sess.ID, "", msgs)
+
+	// Pre-populate the cached summary.
+	app.store.UpdateCheckpointSummary(ctx(), cp.ID, "This is a cached recap about task management.")
+
+	app.dbSession = sess
+
+	app.activeModel = "test-model"
+
+	result, _ := app.tryDispatchCommand("/session recap")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	content := result.ChatMessages[0].Content
+	if !strings.Contains(content, "Session recap") {
+		t.Errorf("expected 'Session recap' header, got: %s", content)
+	}
+	if !strings.Contains(content, "cached recap") {
+		t.Errorf("expected cached summary content, got: %s", content)
+	}
+}
+
+func TestSessionRecapNoProvider(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+	sess, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	msgs, _ := json.Marshal([]map[string]string{{"role": "user", "content": "hi"}})
+	app.store.SaveCheckpoint(ctx(), sess.ID, "", msgs)
+
+	result, _ := app.tryDispatchCommand("/session recap")
+	if result.Err == nil {
+		t.Fatal("expected error when no AI provider configured")
+	}
+	if !strings.Contains(result.Err.Error(), "no AI provider") {
+		t.Errorf("expected provider error, got: %v", result.Err)
+	}
+}
+
+func TestSessionRecapByIndex(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+	app.activeModel = "test-model"
+
+	// Create two sessions.
+	s1, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	msgs1, _ := json.Marshal([]map[string]string{{"role": "user", "content": "first"}})
+	cp1, _ := app.store.SaveCheckpoint(ctx(), s1.ID, "", msgs1)
+	app.store.UpdateCheckpointSummary(ctx(), cp1.ID, "First session summary.")
+
+	s2, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	msgs2, _ := json.Marshal([]map[string]string{{"role": "user", "content": "second"}})
+	cp, _ := app.store.SaveCheckpoint(ctx(), s2.ID, "", msgs2)
+	app.store.UpdateCheckpointSummary(ctx(), cp.ID, "Second session summary.")
+
+	// Index 2 is s1 (list is ordered by last_active DESC).
+	result, _ := app.tryDispatchCommand("/session recap 2")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	content := result.ChatMessages[0].Content
+	if !strings.Contains(content, "First session summary") {
+		t.Errorf("expected first session summary, got: %s", content)
+	}
+}
+
+func TestSessionRecapInvalidIndex(t *testing.T) {
+	app := newTestApp(t)
+
+	if _, err := app.store.CreateProduct(ctx(), "demo", "Demo", ""); err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+	app.activeModel = "test-model"
+
+	result, _ := app.tryDispatchCommand("/session recap abc")
+	if result.Err == nil {
+		t.Fatal("expected error for non-numeric index")
+	}
+	if !strings.Contains(result.Err.Error(), "invalid session index") {
+		t.Errorf("expected invalid index error, got: %v", result.Err)
+	}
+}
+
+func TestSessionRecapOutOfRange(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+	app.activeModel = "test-model"
+
+	s, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	msgs, _ := json.Marshal([]map[string]string{{"role": "user", "content": "hi"}})
+	cp, _ := app.store.SaveCheckpoint(ctx(), s.ID, "", msgs)
+	app.store.UpdateCheckpointSummary(ctx(), cp.ID, "Summary.")
+
+	result, _ := app.tryDispatchCommand("/session recap 99")
+	if result.Err == nil {
+		t.Fatal("expected error for out-of-range index")
+	}
+	if !strings.Contains(result.Err.Error(), "out of range") {
+		t.Errorf("expected out of range error, got: %v", result.Err)
+	}
+}
+
+func TestSessionRecapNoCheckpoint(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+	app.activeModel = "test-model"
+
+	sess, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	app.dbSession = sess
+
+	result, _ := app.tryDispatchCommand("/session recap")
+	if result.Err == nil {
+		t.Fatal("expected error for session with no checkpoints")
+	}
+	if !strings.Contains(result.Err.Error(), "no checkpoints") {
+		t.Errorf("expected no checkpoints error, got: %v", result.Err)
+	}
+}
+

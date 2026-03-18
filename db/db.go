@@ -10,7 +10,7 @@ import (
 // schemaVersion is incremented whenever the table definitions change.
 // Migrate compares this against the database's stored version and
 // recreates all tables when they differ.
-const schemaVersion = 1
+const schemaVersion = 2
 
 // Open opens a SQLite database at the given DSN (file path or ":memory:"),
 // enables WAL mode and foreign key enforcement.
@@ -120,6 +120,7 @@ var createStatements = []string{
 		session_id  TEXT NOT NULL REFERENCES sessions(id),
 		note        TEXT,
 		messages    TEXT NOT NULL,
+		summary     TEXT,
 		created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
 	)`,
 

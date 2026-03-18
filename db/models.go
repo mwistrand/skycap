@@ -47,6 +47,7 @@ type Checkpoint struct {
 	SessionID string
 	Note      sql.NullString
 	Messages  json.RawMessage
+	Summary   sql.NullString // AI-generated recap, populated lazily by /session recap
 	CreatedAt time.Time
 }
 

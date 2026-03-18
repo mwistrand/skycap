@@ -48,9 +48,9 @@ func TestCommandPalette_SubcommandAfterSpace(t *testing.T) {
 	if !cp.Visible() {
 		t.Fatal("expected palette to be visible for subcommands")
 	}
-	// Should show session subcommands: start, list, checkpoint, resume, delete, history, reset
-	if len(cp.Matches()) != 7 {
-		t.Errorf("expected 7 session subcommands, got %d", len(cp.Matches()))
+	// Should show session subcommands: start, list, recap, checkpoint, resume, delete, history, reset
+	if len(cp.Matches()) != 8 {
+		t.Errorf("expected 8 session subcommands, got %d", len(cp.Matches()))
 	}
 }
 
@@ -152,9 +152,9 @@ func TestCommandPalette_CompleteSubcommand(t *testing.T) {
 	cp.Update("/session re")
 
 	completed, leaf := cp.Complete()
-	// First alphabetical match starting with "re" is "reset"
-	if completed != "/session reset" {
-		t.Errorf("expected '/session reset', got %q", completed)
+	// First alphabetical match starting with "re" is "recap"
+	if completed != "/session recap" {
+		t.Errorf("expected '/session recap', got %q", completed)
 	}
 	if !leaf {
 		t.Error("expected leaf=true for subcommand completion")
