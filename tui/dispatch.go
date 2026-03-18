@@ -1228,7 +1228,6 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 
 	if result.SetProduct != nil {
 		a.ctx.ProductSlug = *result.SetProduct
-		// Look up display name.
 		if p, err := a.store.GetProduct(context.Background(), *result.SetProduct); err == nil && p != nil {
 			a.contextBar.SetProduct(p.Name)
 			a.prompt.SetProduct(p.Name)
@@ -1238,13 +1237,13 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 		a.prompt.ClearFeature()
 		a.chatView.SetFeatureMode(false)
 		a.hintBar.SetFeatureMode(false)
+		a.refreshContextBarTag()
 		_ = config.SaveContext(a.ctx)
 	}
 
 	if result.SetFeature != nil {
 		slug := *result.SetFeature
 		if slug == "" {
-			// Clear feature.
 			a.ctx.FeatureSlug = ""
 			a.contextBar.ClearFeature()
 			a.prompt.ClearFeature()
@@ -1252,7 +1251,6 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 			a.hintBar.SetFeatureMode(false)
 		} else {
 			a.ctx.FeatureSlug = slug
-			// Look up display name.
 			if p, err := a.store.GetProduct(context.Background(), a.ctx.ProductSlug); err == nil && p != nil {
 				if f, err := a.store.GetFeature(context.Background(), p.ID, slug); err == nil && f != nil {
 					a.contextBar.SetFeature(f.Name)
@@ -1262,6 +1260,7 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 			a.chatView.SetFeatureMode(true)
 			a.hintBar.SetFeatureMode(true)
 		}
+		a.refreshContextBarTag()
 		_ = config.SaveContext(a.ctx)
 	}
 

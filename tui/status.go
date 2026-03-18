@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/mwistrand/skycap/ai"
@@ -59,6 +60,34 @@ func formatIntakeProgress(intakeData json.RawMessage, isFeature bool) string {
 		sb.WriteString(entry)
 	}
 	return sb.String()
+}
+
+// intakeStatusTag returns a compact tag for the context bar, e.g. "intake 3/5",
+// "ready to generate", or "2 artifacts".
+func intakeStatusTag(intakeData json.RawMessage, intakeComplete bool, isFeature bool, artifactCount int) string {
+	if intakeComplete {
+		if artifactCount == 0 {
+			return "ready to generate"
+		}
+		noun := "artifact"
+		if artifactCount != 1 {
+			noun = "artifacts"
+		}
+		return fmt.Sprintf("%d %s", artifactCount, noun)
+	}
+
+	var data ai.IntakeData
+	if len(intakeData) > 0 {
+		_ = json.Unmarshal(intakeData, &data)
+	}
+
+	total := 5
+	if isFeature {
+		total = 7
+	}
+	missing := len(data.MissingFields(isFeature))
+	resolved := total - missing
+	return fmt.Sprintf("intake %d/%d", resolved, total)
 }
 
 // suggestNextStep returns a one-line suggestion based on the current state

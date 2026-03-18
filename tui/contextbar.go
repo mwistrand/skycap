@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"fmt"
-
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -11,9 +9,8 @@ type ContextBar struct {
 	productName   string
 	featureName   string
 	modelName     string
-	sessionCount  int
-	artifactStats string // e.g. "2 of 4"
-	width         int
+	statusTag string // e.g. "intake 3/5", "ready to generate"
+	width     int
 }
 
 // NewContextBar creates a context bar with no active context.
@@ -25,27 +22,29 @@ func NewContextBar() ContextBar {
 func (c *ContextBar) SetProduct(name string) {
 	c.productName = name
 	c.featureName = ""
+	c.statusTag = ""
 }
 
 // SetFeature switches to feature mode.
 func (c *ContextBar) SetFeature(name string) {
 	c.featureName = name
+	c.statusTag = ""
 }
 
 // ClearFeature returns to product mode.
 func (c *ContextBar) ClearFeature() {
 	c.featureName = ""
+	c.statusTag = ""
+}
+
+// SetStatusTag sets the compact status indicator shown after the breadcrumb.
+func (c *ContextBar) SetStatusTag(tag string) {
+	c.statusTag = tag
 }
 
 // SetWidth updates the bar width on resize.
 func (c *ContextBar) SetWidth(w int) {
 	c.width = w
-}
-
-// SetStats updates session count and artifact summary.
-func (c *ContextBar) SetStats(sessions int, artifactStats string) {
-	c.sessionCount = sessions
-	c.artifactStats = artifactStats
 }
 
 // SetModel updates the displayed model name.
@@ -85,13 +84,15 @@ func (c *ContextBar) View() string {
 		breadcrumb = StyleProductName.Render(c.productName)
 	}
 
-	var stats string
-	if c.artifactStats != "" {
-		stats = StyleDimText.Render(fmt.Sprintf("  %s artifacts", c.artifactStats))
+	var tagStr string
+	if c.statusTag != "" {
+		tagStr = StyleDimText.Render(" [") +
+			StyleSecondaryText.Render(c.statusTag) +
+			StyleDimText.Render("]")
 	}
 
 	gap := lipgloss.NewStyle().Background(ColorBgMain).Render("  ")
-	left := badge + gap + breadcrumb + stats
+	left := badge + gap + breadcrumb + tagStr
 	if modelTag != "" {
 		left += StyleDimText.Render("  ·") + modelTag
 	}

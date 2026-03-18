@@ -100,3 +100,60 @@ func TestSuggestNextStep(t *testing.T) {
 		})
 	}
 }
+
+func TestIntakeStatusTag(t *testing.T) {
+	tests := []struct {
+		name           string
+		intakeData     json.RawMessage
+		intakeComplete bool
+		isFeature      bool
+		artifactCount  int
+		want           string
+	}{
+		{
+			name: "empty product",
+			want: "intake 0/5",
+		},
+		{
+			name:       "partial product",
+			intakeData: json.RawMessage(`{"problem_statement":"x","target_user":"y"}`),
+			want:       "intake 2/5",
+		},
+		{
+			name:           "complete product no artifacts",
+			intakeComplete: true,
+			want:           "ready to generate",
+		},
+		{
+			name:           "complete product with 1 artifact",
+			intakeComplete: true,
+			artifactCount:  1,
+			want:           "1 artifact",
+		},
+		{
+			name:           "complete product with multiple artifacts",
+			intakeComplete: true,
+			artifactCount:  3,
+			want:           "3 artifacts",
+		},
+		{
+			name:      "empty feature",
+			isFeature: true,
+			want:      "intake 0/7",
+		},
+		{
+			name:       "partial feature",
+			intakeData: json.RawMessage(`{"problem_statement":"x","target_user":"y","core_jobs":"z","motivating_scenario":"s"}`),
+			isFeature:  true,
+			want:       "intake 4/7",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := intakeStatusTag(tt.intakeData, tt.intakeComplete, tt.isFeature, tt.artifactCount)
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

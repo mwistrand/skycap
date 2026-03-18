@@ -67,6 +67,19 @@ func NewApp(
 		if p, err := store.GetProduct(context.Background(), appCtx.ProductSlug); err == nil && p != nil {
 			cb.SetProduct(p.Name)
 			prompt.SetProduct(p.Name)
+
+			if appCtx.FeatureSlug != "" {
+				if f, err := store.GetFeature(context.Background(), p.ID, appCtx.FeatureSlug); err == nil && f != nil {
+					cb.SetFeature(f.Name)
+					prompt.SetFeature(f.Name)
+					fid := f.ID
+					arts, _ := store.ListArtifacts(context.Background(), p.ID, &fid)
+					cb.SetStatusTag(intakeStatusTag(f.IntakeData, f.IntakeComplete, true, len(arts)))
+				}
+			} else {
+				arts, _ := store.ListArtifacts(context.Background(), p.ID, nil)
+				cb.SetStatusTag(intakeStatusTag(p.IntakeData, p.IntakeComplete, false, len(arts)))
+			}
 		}
 	}
 
@@ -587,6 +600,7 @@ func (a App) handleToolUse(msg ToolUseMsg) (tea.Model, tea.Cmd) {
 				),
 			})
 		}
+		a.refreshContextBarTag()
 	}
 	// Continue reading from the stream.
 	if a.streamCh != nil {
@@ -702,6 +716,33 @@ func (a *App) processIntakeToolUse(toolInput string) bool {
 		return false
 	}
 	return complete && !wasComplete
+}
+
+// refreshContextBarTag recomputes the context bar status tag from the current
+// product/feature state. Call this after intake data changes.
+func (a *App) refreshContextBarTag() {
+	if a.ctx == nil || a.ctx.ProductSlug == "" {
+		return
+	}
+	ctx := context.Background()
+	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
+	if err != nil || p == nil {
+		return
+	}
+
+	if a.ctx.FeatureSlug != "" {
+		f, err := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
+		if err != nil || f == nil {
+			return
+		}
+		fid := f.ID
+		artifacts, _ := a.store.ListArtifacts(ctx, p.ID, &fid)
+		a.contextBar.SetStatusTag(intakeStatusTag(f.IntakeData, f.IntakeComplete, true, len(artifacts)))
+		return
+	}
+
+	artifacts, _ := a.store.ListArtifacts(ctx, p.ID, nil)
+	a.contextBar.SetStatusTag(intakeStatusTag(p.IntakeData, p.IntakeComplete, false, len(artifacts)))
 }
 
 // intakeWarn adds a warning message to the chat for intake processing failures.
