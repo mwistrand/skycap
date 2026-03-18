@@ -83,6 +83,11 @@ func NewApp(
 		}
 	}
 
+	// Show a startup briefing card so the user knows where they left off.
+	for _, msg := range buildStartupBriefing(context.Background(), store, appCtx) {
+		chat.AddMessage(msg)
+	}
+
 	// Create AI client based on configured provider.
 	var aiClient ai.Provider
 	var activeProvider string

@@ -127,8 +127,10 @@ func (a *App) handleProductCmd(ctx context.Context, args []string) *CommandResul
 		if p == nil {
 			return &CommandResult{Err: fmt.Errorf("product %q not found", slug)}
 		}
+		appCtx := &config.AppContext{ProductSlug: p.Slug}
+		briefing := buildStartupBriefing(ctx, a.store, appCtx)
 		return &CommandResult{
-			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: fmt.Sprintf("Switched to product: %s", p.Name)}},
+			ChatMessages: briefing,
 			SetProduct:   &p.Slug,
 		}
 
@@ -207,8 +209,10 @@ func (a *App) handleFeatureCmd(ctx context.Context, args []string) *CommandResul
 		if f == nil {
 			return &CommandResult{Err: fmt.Errorf("feature %q not found", slug)}
 		}
+		appCtx := &config.AppContext{ProductSlug: a.ctx.ProductSlug, FeatureSlug: f.Slug}
+		briefing := buildStartupBriefing(ctx, a.store, appCtx)
 		return &CommandResult{
-			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: fmt.Sprintf("Switched to feature: %s", f.Name)}},
+			ChatMessages: briefing,
 			SetFeature:   &f.Slug,
 		}
 

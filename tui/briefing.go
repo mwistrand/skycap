@@ -1,0 +1,202 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/mwistrand/skycap/ai"
+	"github.com/mwistrand/skycap/config"
+	"github.com/mwistrand/skycap/db"
+)
+
+// buildStartupBriefing generates a welcome-back card from local data.
+// The card content varies based on product context, session history, and time since last activity.
+func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.AppContext) []ChatMessage {
+	if appCtx == nil || appCtx.ProductSlug == "" {
+		return noProductBriefing()
+	}
+
+	p, err := store.GetProduct(ctx, appCtx.ProductSlug)
+	if err != nil || p == nil {
+		return noProductBriefing()
+	}
+
+	var feature *db.Feature
+	var featureID *string
+	if appCtx.FeatureSlug != "" {
+		f, _ := store.GetFeature(ctx, p.ID, appCtx.FeatureSlug)
+		if f != nil {
+			feature = f
+			featureID = &f.ID
+		}
+	}
+
+	// Find the most recent session.
+	sessions, _ := store.ListSessions(ctx, p.ID, featureID)
+	if len(sessions) == 0 {
+		// Product exists but no sessions — show minimal briefing.
+		return minimalBriefing(p, feature)
+	}
+
+	latestSession := sessions[0]
+	gap := time.Since(latestSession.LastActive)
+
+	// Load checkpoint for last exchange.
+	cp, _ := store.GetLatestCheckpoint(ctx, latestSession.ID)
+
+	var msgCount int
+	var lastUser, lastAssistant string
+	if cp != nil {
+		msgs, err := ai.UnmarshalMessages(cp.Messages)
+		if err == nil {
+			msgCount = len(msgs)
+			lastUser, lastAssistant = extractLastExchange(msgs)
+		}
+	}
+
+	// Build the card.
+	var sb strings.Builder
+
+	sb.WriteString("Welcome back\n\n")
+
+	// Product / feature line.
+	sb.WriteString(fmt.Sprintf("  Product: %s\n", p.Name))
+	if feature != nil {
+		status := "in progress"
+		if feature.IntakeComplete {
+			status = "intake complete"
+		}
+		sb.WriteString(fmt.Sprintf("  Feature: %s (%s)\n", feature.Name, status))
+	}
+	sb.WriteString(fmt.Sprintf("  Last active: %s\n", timeAgo(gap)))
+
+	// Last exchange (only for standard/extended gaps).
+	if gap >= time.Hour && msgCount > 0 {
+		sb.WriteString(fmt.Sprintf("\n  Last exchange (%d messages):\n", msgCount))
+		if lastUser != "" {
+			sb.WriteString(fmt.Sprintf("    You: %q\n", truncate(lastUser, 120)))
+		}
+		if lastAssistant != "" {
+			sb.WriteString(fmt.Sprintf("    Skycap: %q\n", truncate(lastAssistant, 120)))
+		}
+	}
+
+	// Intake progress.
+	intakeData := p.IntakeData
+	isFeature := false
+	if feature != nil {
+		intakeData = feature.IntakeData
+		isFeature = true
+	}
+	sb.WriteString("\n  Intake progress:\n")
+	sb.WriteString(formatIntakeProgress(intakeData, isFeature))
+	sb.WriteString("\n")
+
+	// Extended briefing: include all features for gaps > 7 days.
+	if gap > 7*24*time.Hour {
+		features, _ := store.ListFeatures(ctx, p.ID)
+		if len(features) > 0 {
+			sb.WriteString("\n  Features:\n")
+			for _, f := range features {
+				status := "intake in progress"
+				if f.IntakeComplete {
+					status = "intake complete"
+				}
+				sb.WriteString(fmt.Sprintf("    • %s (%s)\n", f.Name, status))
+			}
+		}
+	}
+
+	// Next steps.
+	sb.WriteString("\n  Next steps:\n")
+	if gap < time.Hour {
+		// Brief mode: just one action.
+		sb.WriteString("    ▸ Resume conversation → /session resume\n")
+	} else {
+		sb.WriteString("    ▸ Resume conversation → /session resume\n")
+		sb.WriteString("    ▸ Start fresh → /session start\n")
+	}
+
+	return []ChatMessage{{Role: RoleSystem, Content: sb.String()}}
+}
+
+// noProductBriefing returns a welcome message when no product is active.
+func noProductBriefing() []ChatMessage {
+	return []ChatMessage{{
+		Role:    RoleSystem,
+		Content: "Welcome to Skycap.\n\n  Get started:\n    ▸ /product new <name> — create a new product\n    ▸ /product list — see existing products\n    ▸ /product open <name> — switch to a product",
+	}}
+}
+
+// minimalBriefing returns a card for a product with no sessions yet.
+func minimalBriefing(p *db.Product, feature *db.Feature) []ChatMessage {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Welcome back — %s\n\n", p.Name))
+	if feature != nil {
+		sb.WriteString(fmt.Sprintf("  Feature: %s\n", feature.Name))
+	}
+	sb.WriteString("  No sessions yet.\n\n")
+	sb.WriteString("  Get started:\n")
+	sb.WriteString("    ▸ /session start — begin intake conversation\n")
+	return []ChatMessage{{Role: RoleSystem, Content: sb.String()}}
+}
+
+// extractLastExchange returns the final user and assistant messages from a conversation.
+func extractLastExchange(msgs []ai.Message) (lastUser, lastAssistant string) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" && lastUser == "" {
+			lastUser = msgs[i].Content
+		}
+		if msgs[i].Role == "assistant" && lastAssistant == "" {
+			lastAssistant = msgs[i].Content
+		}
+		if lastUser != "" && lastAssistant != "" {
+			break
+		}
+	}
+	return
+}
+
+// truncate shortens a string to maxLen runes, adding "..." if truncated.
+func truncate(s string, maxLen int) string {
+	runes := []rune(s)
+	if len(runes) <= maxLen {
+		return s
+	}
+	return string(runes[:maxLen]) + "..."
+}
+
+// timeAgo formats a duration as a human-readable relative time string.
+func timeAgo(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		m := int(d.Minutes())
+		if m == 1 {
+			return "1 minute ago"
+		}
+		return fmt.Sprintf("%d minutes ago", m)
+	case d < 24*time.Hour:
+		h := int(d.Hours())
+		if h == 1 {
+			return "1 hour ago"
+		}
+		return fmt.Sprintf("%d hours ago", h)
+	case d < 30*24*time.Hour:
+		days := int(d.Hours() / 24)
+		if days == 1 {
+			return "1 day ago"
+		}
+		return fmt.Sprintf("%d days ago", days)
+	default:
+		months := int(d.Hours() / 24 / 30)
+		if months == 1 {
+			return "1 month ago"
+		}
+		return fmt.Sprintf("%d months ago", months)
+	}
+}
+
