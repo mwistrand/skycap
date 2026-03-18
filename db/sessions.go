@@ -119,3 +119,61 @@ func (s *SQLiteStore) GetLatestCheckpoint(ctx context.Context, sessionID string)
 	cp.Messages = json.RawMessage(msgs)
 	return &cp, nil
 }
+
+// ListSessionsWithSummary returns all sessions for a product (across all features)
+// with the message count from the latest checkpoint and the feature name if scoped.
+func (s *SQLiteStore) ListSessionsWithSummary(ctx context.Context, productID string) ([]SessionSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT
+			s.id, s.product_id, s.feature_id, s.purpose, s.started_at, s.last_active,
+			COALESCE(f.name, '') AS feature_name,
+			COALESCE(cp.msg_count, 0) AS message_count
+		FROM sessions s
+		LEFT JOIN features f ON s.feature_id = f.id
+		LEFT JOIN (
+			SELECT session_id,
+			       json_array_length(messages) AS msg_count,
+			       ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC) AS rn
+			FROM checkpoints
+		) cp ON cp.session_id = s.id AND cp.rn = 1
+		WHERE s.product_id = ?
+		ORDER BY s.last_active DESC`,
+		productID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list sessions with summary: %w", err)
+	}
+	defer rows.Close()
+
+	var summaries []SessionSummary
+	for rows.Next() {
+		var ss SessionSummary
+		if err := rows.Scan(
+			&ss.ID, &ss.ProductID, &ss.FeatureID, &ss.Purpose,
+			&ss.StartedAt, &ss.LastActive,
+			&ss.FeatureName, &ss.MessageCount,
+		); err != nil {
+			return nil, fmt.Errorf("scan session summary: %w", err)
+		}
+		summaries = append(summaries, ss)
+	}
+	return summaries, rows.Err()
+}
+
+// DeleteSession removes a session and all its checkpoints in a single transaction.
+func (s *SQLiteStore) DeleteSession(ctx context.Context, sessionID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM checkpoints WHERE session_id = ?`, sessionID); err != nil {
+		return fmt.Errorf("delete checkpoints: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, sessionID); err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+
+	return tx.Commit()
+}

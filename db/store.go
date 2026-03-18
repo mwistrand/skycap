@@ -34,6 +34,10 @@ type Store interface {
 	SaveCheckpoint(ctx context.Context, sessionID string, note string, messages json.RawMessage) (*Checkpoint, error)
 	// GetLatestCheckpoint returns the most recent checkpoint for a session, or (nil, nil) if none.
 	GetLatestCheckpoint(ctx context.Context, sessionID string) (*Checkpoint, error)
+	// ListSessionsWithSummary returns all sessions for a product with checkpoint metadata.
+	ListSessionsWithSummary(ctx context.Context, productID string) ([]SessionSummary, error)
+	// DeleteSession removes a session and all its checkpoints.
+	DeleteSession(ctx context.Context, sessionID string) error
 
 	// RecordArtifact records a generated artifact for a product, optionally scoped to a feature.
 	RecordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string) (*Artifact, error)

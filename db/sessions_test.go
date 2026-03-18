@@ -122,3 +122,76 @@ func TestSessionWithFeature(t *testing.T) {
 		t.Errorf("FeatureID = %v, want %q", sess.FeatureID, f.ID)
 	}
 }
+
+func TestListSessionsWithSummary(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	p, _ := store.CreateProduct(ctx, "skycap", "Skycap", "")
+	f, _ := store.CreateFeature(ctx, p.ID, "auth", "Auth", "")
+	fid := f.ID
+
+	// Product-level session with checkpoint.
+	s1, _ := store.CreateSession(ctx, p.ID, nil, "intake")
+	msgs := json.RawMessage(`[{"role":"user","content":"hello"},{"role":"assistant","content":"hi"}]`)
+	store.SaveCheckpoint(ctx, s1.ID, "", msgs)
+
+	// Feature-level session, no checkpoint.
+	store.CreateSession(ctx, p.ID, &fid, "intake")
+
+	summaries, err := store.ListSessionsWithSummary(ctx, p.ID)
+	if err != nil {
+		t.Fatalf("ListSessionsWithSummary: %v", err)
+	}
+	if len(summaries) != 2 {
+		t.Fatalf("expected 2 summaries, got %d", len(summaries))
+	}
+
+	// Find the feature session — it should have FeatureName set.
+	var featureSummary *SessionSummary
+	var productSummary *SessionSummary
+	for i := range summaries {
+		if summaries[i].FeatureID.Valid {
+			featureSummary = &summaries[i]
+		} else {
+			productSummary = &summaries[i]
+		}
+	}
+
+	if featureSummary == nil || featureSummary.FeatureName != "Auth" {
+		t.Errorf("expected feature summary with name 'Auth', got %+v", featureSummary)
+	}
+	if featureSummary.MessageCount != 0 {
+		t.Errorf("expected 0 messages for feature session, got %d", featureSummary.MessageCount)
+	}
+
+	if productSummary == nil || productSummary.MessageCount != 2 {
+		t.Errorf("expected 2 messages for product session, got %+v", productSummary)
+	}
+}
+
+func TestDeleteSession(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	p, _ := store.CreateProduct(ctx, "skycap", "Skycap", "")
+	sess, _ := store.CreateSession(ctx, p.ID, nil, "intake")
+	msgs := json.RawMessage(`[{"role":"user","content":"hello"}]`)
+	store.SaveCheckpoint(ctx, sess.ID, "", msgs)
+
+	if err := store.DeleteSession(ctx, sess.ID); err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+
+	// Session should be gone.
+	sessions, _ := store.ListSessions(ctx, p.ID, nil)
+	if len(sessions) != 0 {
+		t.Errorf("expected 0 sessions, got %d", len(sessions))
+	}
+
+	// Checkpoint should be gone too.
+	cp, _ := store.GetLatestCheckpoint(ctx, sess.ID)
+	if cp != nil {
+		t.Errorf("expected nil checkpoint, got %+v", cp)
+	}
+}

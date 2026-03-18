@@ -48,9 +48,9 @@ func TestCommandPalette_SubcommandAfterSpace(t *testing.T) {
 	if !cp.Visible() {
 		t.Fatal("expected palette to be visible for subcommands")
 	}
-	// Should show session subcommands: start, checkpoint, resume, history, reset
-	if len(cp.Matches()) != 5 {
-		t.Errorf("expected 5 session subcommands, got %d", len(cp.Matches()))
+	// Should show session subcommands: start, list, checkpoint, resume, delete, history, reset
+	if len(cp.Matches()) != 7 {
+		t.Errorf("expected 7 session subcommands, got %d", len(cp.Matches()))
 	}
 }
 

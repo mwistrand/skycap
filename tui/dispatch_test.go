@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -853,6 +854,249 @@ func TestProviderNoConfig(t *testing.T) {
 	result, _ := app.tryDispatchCommand("/provider openai")
 	if result.Err == nil {
 		t.Fatal("expected error when no global config")
+	}
+}
+
+func TestSessionList(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+
+	// Create two sessions with checkpoints.
+	s1, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	msgs1, _ := json.Marshal([]map[string]string{
+		{"role": "user", "content": "hello"},
+		{"role": "assistant", "content": "hi"},
+	})
+	app.store.SaveCheckpoint(ctx(), s1.ID, "", msgs1)
+
+	s2, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	msgs2, _ := json.Marshal([]map[string]string{
+		{"role": "user", "content": "one"},
+	})
+	app.store.SaveCheckpoint(ctx(), s2.ID, "", msgs2)
+
+	result, _ := app.tryDispatchCommand("/session list")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	content := result.ChatMessages[0].Content
+	if !strings.Contains(content, "Sessions for Demo") {
+		t.Errorf("expected header, got: %s", content)
+	}
+	if !strings.Contains(content, "1.") || !strings.Contains(content, "2.") {
+		t.Errorf("expected numbered list, got: %s", content)
+	}
+}
+
+func TestSessionListEmpty(t *testing.T) {
+	app := newTestApp(t)
+
+	if _, err := app.store.CreateProduct(ctx(), "demo", "Demo", ""); err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+
+	result, _ := app.tryDispatchCommand("/session list")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "No sessions") {
+		t.Errorf("expected empty message, got: %s", result.ChatMessages[0].Content)
+	}
+}
+
+func TestSessionResumeByIndex(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+
+	// Create two sessions.
+	s1, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	msgs1, _ := json.Marshal([]map[string]string{
+		{"role": "user", "content": "first session"},
+		{"role": "assistant", "content": "ok"},
+	})
+	app.store.SaveCheckpoint(ctx(), s1.ID, "", msgs1)
+
+	s2, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	msgs2, _ := json.Marshal([]map[string]string{
+		{"role": "user", "content": "second session"},
+		{"role": "assistant", "content": "got it"},
+	})
+	app.store.SaveCheckpoint(ctx(), s2.ID, "", msgs2)
+
+	// Resume session #2 (which is s1 since list is ordered by last_active DESC).
+	result, _ := app.tryDispatchCommand("/session resume 2")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "Resumed from checkpoint") {
+		t.Errorf("expected resume message, got: %s", result.ChatMessages[0].Content)
+	}
+}
+
+func TestSessionResumeByIndexOutOfRange(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+	app.store.CreateSession(ctx(), p.ID, nil, "intake")
+
+	result, _ := app.tryDispatchCommand("/session resume 99")
+	if result.Err == nil {
+		t.Fatal("expected error for out-of-range index")
+	}
+}
+
+func TestSessionDeleteConfirm(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+
+	s, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	msgs, _ := json.Marshal([]map[string]string{
+		{"role": "user", "content": "test"},
+	})
+	app.store.SaveCheckpoint(ctx(), s.ID, "", msgs)
+
+	// First call should show confirmation prompt.
+	result, _ := app.tryDispatchCommand("/session delete 1")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "confirm") {
+		t.Errorf("expected confirmation prompt, got: %s", result.ChatMessages[0].Content)
+	}
+
+	// Second call with confirm should delete.
+	result, _ = app.tryDispatchCommand("/session delete 1 confirm")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "Deleted") {
+		t.Errorf("expected deletion confirmation, got: %s", result.ChatMessages[0].Content)
+	}
+
+	// Verify session is gone.
+	sessions, _ := app.store.ListSessionsWithSummary(ctx(), p.ID)
+	if len(sessions) != 0 {
+		t.Errorf("expected 0 sessions, got %d", len(sessions))
+	}
+}
+
+func TestSessionDeleteClearsActiveSession(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+
+	s, _ := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	msgs, _ := json.Marshal([]map[string]string{
+		{"role": "user", "content": "test"},
+	})
+	app.store.SaveCheckpoint(ctx(), s.ID, "", msgs)
+
+	// Set as active session.
+	app.dbSession = s
+
+	result, _ := app.tryDispatchCommand("/session delete 1 confirm")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+
+	if app.dbSession != nil {
+		t.Error("expected active session to be cleared after deletion")
+	}
+}
+
+func TestSessionDeleteNoIndex(t *testing.T) {
+	app := newTestApp(t)
+
+	if _, err := app.store.CreateProduct(ctx(), "demo", "Demo", ""); err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+
+	result, _ := app.tryDispatchCommand("/session delete")
+	if result.Err == nil {
+		t.Fatal("expected error for missing index")
+	}
+	if !strings.Contains(result.Err.Error(), "usage") {
+		t.Errorf("expected usage message, got: %v", result.Err)
+	}
+}
+
+func TestSessionDeleteOutOfRange(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+	app.store.CreateSession(ctx(), p.ID, nil, "intake")
+
+	result, _ := app.tryDispatchCommand("/session delete 99")
+	if result.Err == nil {
+		t.Fatal("expected error for out-of-range index")
+	}
+}
+
+func TestSessionDeleteInvalidIndex(t *testing.T) {
+	app := newTestApp(t)
+
+	if _, err := app.store.CreateProduct(ctx(), "demo", "Demo", ""); err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+
+	result, _ := app.tryDispatchCommand("/session delete abc")
+	if result.Err == nil {
+		t.Fatal("expected error for non-numeric index")
+	}
+	if !strings.Contains(result.Err.Error(), "invalid session index") {
+		t.Errorf("expected invalid index message, got: %v", result.Err)
+	}
+}
+
+func TestSessionListWithFeature(t *testing.T) {
+	app := newTestApp(t)
+
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = "demo"
+
+	f, _ := app.store.CreateFeature(ctx(), p.ID, "auth", "Auth", "")
+	fid := f.ID
+	app.store.CreateSession(ctx(), p.ID, &fid, "intake")
+
+	result, _ := app.tryDispatchCommand("/session list")
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if !strings.Contains(result.ChatMessages[0].Content, "Auth") {
+		t.Errorf("expected feature name in output, got: %s", result.ChatMessages[0].Content)
 	}
 }
 

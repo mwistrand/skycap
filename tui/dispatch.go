@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -721,7 +722,7 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 	}
 
 	if len(args) == 0 {
-		return &CommandResult{Err: fmt.Errorf("usage: /session <start|checkpoint|resume|history|reset>")}
+		return &CommandResult{Err: fmt.Errorf("usage: /session <start|list|checkpoint|resume|delete|history|reset>")}
 	}
 
 	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
@@ -780,7 +781,30 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 		}
 		return sysMsg(msg)
 
+	case "list":
+		return a.handleSessionList(ctx, p)
+
+	case "delete":
+		return a.handleSessionDelete(ctx, args, p)
+
 	case "resume":
+		// Support resume-by-index: /session resume 2
+		if len(args) > 1 {
+			idx, err := strconv.Atoi(args[1])
+			if err != nil {
+				return &CommandResult{Err: fmt.Errorf("invalid session index: %s", args[1])}
+			}
+			summaries, err := a.store.ListSessionsWithSummary(ctx, p.ID)
+			if err != nil {
+				return &CommandResult{Err: fmt.Errorf("list sessions: %w", err)}
+			}
+			if idx < 1 || idx > len(summaries) {
+				return &CommandResult{Err: fmt.Errorf("session index %d out of range (1–%d)", idx, len(summaries))}
+			}
+			sess := summaries[idx-1].Session
+			a.dbSession = &sess
+		}
+
 		if a.dbSession == nil {
 			// Try to find the most recent session.
 			sessions, _ := a.store.ListSessions(ctx, p.ID, nil)
@@ -875,6 +899,91 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 	default:
 		return &CommandResult{Err: fmt.Errorf("unknown subcommand: /session %s", args[0])}
 	}
+}
+
+// handleSessionList renders a numbered list of sessions for the active product.
+func (a *App) handleSessionList(ctx context.Context, p *db.Product) *CommandResult {
+	summaries, err := a.store.ListSessionsWithSummary(ctx, p.ID)
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("list sessions: %w", err)}
+	}
+	if len(summaries) == 0 {
+		return sysMsg("No sessions yet. Run /session start to begin.")
+	}
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Sessions for %s:\n\n", p.Name))
+
+	for i, ss := range summaries {
+		label := ss.Purpose
+		if ss.FeatureName != "" {
+			label += " (" + ss.FeatureName + ")"
+		}
+
+		completeMark := ""
+		if ss.Purpose == "intake" && !ss.FeatureID.Valid && p.IntakeComplete {
+			completeMark = " · ✓ complete"
+		}
+
+		sb.WriteString(fmt.Sprintf("  %d. %s · %d messages · %s%s\n",
+			i+1, label, ss.MessageCount, timeAgo(time.Since(ss.LastActive)), completeMark))
+	}
+
+	sb.WriteString("\nResume a session: /session resume <number>")
+	return sysMsg(sb.String())
+}
+
+// handleSessionDelete removes a session after showing a confirmation summary.
+// Usage: /session delete <index> [confirm]
+func (a *App) handleSessionDelete(ctx context.Context, args []string, p *db.Product) *CommandResult {
+	if len(args) < 2 {
+		return &CommandResult{Err: fmt.Errorf("usage: /session delete <number> [confirm]")}
+	}
+
+	idx, err := strconv.Atoi(args[1])
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("invalid session index: %s", args[1])}
+	}
+
+	summaries, err := a.store.ListSessionsWithSummary(ctx, p.ID)
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("list sessions: %w", err)}
+	}
+	if idx < 1 || idx > len(summaries) {
+		return &CommandResult{Err: fmt.Errorf("session index %d out of range (1–%d)", idx, len(summaries))}
+	}
+
+	ss := summaries[idx-1]
+
+	// Require explicit confirmation.
+	confirmed := len(args) > 2 && args[2] == "confirm"
+	if !confirmed {
+		label := ss.Purpose
+		if ss.FeatureName != "" {
+			label += " (" + ss.FeatureName + ")"
+		}
+		return sysMsg(fmt.Sprintf(
+			"Delete session %d?\n\n  %s · %d messages · %s\n\nRun /session delete %d confirm to proceed.",
+			idx, label, ss.MessageCount, timeAgo(time.Since(ss.LastActive)), idx))
+	}
+
+	if err := a.store.DeleteSession(ctx, ss.ID); err != nil {
+		return &CommandResult{Err: fmt.Errorf("delete session: %w", err)}
+	}
+
+	// If this was the active session, clear it.
+	if a.dbSession != nil && a.dbSession.ID == ss.ID {
+		a.session = nil
+		a.dbSession = nil
+		a.ctx.SessionID = ""
+		config.SaveContext(a.ctx)
+	}
+
+	label := ss.Purpose
+	if ss.FeatureName != "" {
+		label += " (" + ss.FeatureName + ")"
+	}
+	return sysMsg(fmt.Sprintf("Deleted session %d: %s", idx, label))
 }
 
 // handleResetCmd handles /reset with confirmation via the "confirm" keyword.
@@ -1151,7 +1260,7 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
   /feature <new|open|list|info>   Manage features
   /provider [<name>]              Switch AI provider
   /model [list|<name>]            Show, list, or switch models
-  /session <start|checkpoint|resume|history|reset>
+  /session <start|list|checkpoint|resume|delete|history|reset>
   /reset [product] [feature]      Delete data (requires confirm)
   /generate <prd|competitive|glossary|spec|stories|deep-dive>
   /export <jira|markdown>

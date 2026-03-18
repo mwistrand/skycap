@@ -62,6 +62,13 @@ type Artifact struct {
 	UpdatedAt   time.Time
 }
 
+// SessionSummary is a session with its latest checkpoint metadata for display.
+type SessionSummary struct {
+	Session
+	FeatureName  string // empty if product-level
+	MessageCount int    // from latest checkpoint, 0 if none
+}
+
 // JiraIssue tracks a story that has been pushed to Jira.
 type JiraIssue struct {
 	ID           string
