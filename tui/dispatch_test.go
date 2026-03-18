@@ -196,11 +196,14 @@ func TestStatusOutput(t *testing.T) {
 	if !strings.Contains(msg, "Skycap") {
 		t.Errorf("expected 'Skycap' in status output: %q", msg)
 	}
-	if !strings.Contains(msg, "Sessions") {
-		t.Errorf("expected 'Sessions' in status output: %q", msg)
+	if !strings.Contains(msg, "Product intake") {
+		t.Errorf("expected 'Product intake' in status output: %q", msg)
 	}
 	if !strings.Contains(msg, "Artifacts") {
 		t.Errorf("expected 'Artifacts' in status output: %q", msg)
+	}
+	if !strings.Contains(msg, "Suggested next step") {
+		t.Errorf("expected 'Suggested next step' in status output: %q", msg)
 	}
 }
 

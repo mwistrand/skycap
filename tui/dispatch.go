@@ -251,21 +251,15 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Skycap - %s\n\n", p.Name))
 
-	sessions, err := a.store.ListSessions(ctx, p.ID, nil)
-	if err != nil {
-		return &CommandResult{Err: fmt.Errorf("list sessions: %w", err)}
-	}
-	sb.WriteString("  Product context\n")
+	// Product intake progress.
+	sb.WriteString("  Product intake\n")
 	sb.WriteString("  ──────────────────────────────────\n")
-	sb.WriteString(fmt.Sprintf("  Sessions    %d\n", len(sessions)))
-
-	artifacts, err := a.store.ListArtifacts(ctx, p.ID, nil)
-	if err != nil {
-		return &CommandResult{Err: fmt.Errorf("list artifacts: %w", err)}
-	}
-	sb.WriteString("  Artifacts   ")
-	sb.WriteString(formatArtifactChecklist(artifacts, []string{"prd", "competitive", "glossary", "deep-dive"}))
+	sb.WriteString(formatIntakeProgress(p.IntakeData, false))
 	sb.WriteString("\n")
+
+	// Track feature state for suggested next step.
+	var activeFeature *db.Feature
+	var featureArtifacts []db.Artifact
 
 	if a.ctx.FeatureSlug != "" {
 		f, err := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
@@ -273,24 +267,41 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 			return &CommandResult{Err: fmt.Errorf("get feature: %w", err)}
 		}
 		if f != nil {
+			activeFeature = f
 			sb.WriteString(fmt.Sprintf("\n  Active feature: %s\n", f.Name))
 			sb.WriteString("  ──────────────────────────────────\n")
-
-			fid := f.ID
-			fSessions, err := a.store.ListSessions(ctx, p.ID, &fid)
-			if err != nil {
-				return &CommandResult{Err: fmt.Errorf("list feature sessions: %w", err)}
-			}
-			sb.WriteString(fmt.Sprintf("  Sessions    %d\n", len(fSessions)))
-
-			fArtifacts, err := a.store.ListArtifacts(ctx, p.ID, &fid)
-			if err != nil {
-				return &CommandResult{Err: fmt.Errorf("list feature artifacts: %w", err)}
-			}
-			sb.WriteString("  Artifacts   ")
-			sb.WriteString(formatArtifactChecklist(fArtifacts, []string{"research-brief", "spec", "stories"}))
+			sb.WriteString(formatIntakeProgress(f.IntakeData, true))
 			sb.WriteString("\n")
 		}
+	}
+
+	// Artifacts section.
+	sb.WriteString("\n  Artifacts\n")
+	sb.WriteString("  ──────────────────────────────────\n")
+
+	productArtifacts, err := a.store.ListArtifacts(ctx, p.ID, nil)
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("list artifacts: %w", err)}
+	}
+	sb.WriteString("  Product   ")
+	sb.WriteString(formatArtifactChecklist(productArtifacts, []string{"prd", "competitive", "glossary", "deep-dive"}))
+	sb.WriteString("\n")
+
+	if activeFeature != nil {
+		fid := activeFeature.ID
+		fArtifacts, err := a.store.ListArtifacts(ctx, p.ID, &fid)
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("list feature artifacts: %w", err)}
+		}
+		featureArtifacts = fArtifacts
+		sb.WriteString(fmt.Sprintf("  %-10s", activeFeature.Name))
+		sb.WriteString(formatArtifactChecklist(fArtifacts, []string{"research-brief", "spec", "stories"}))
+		sb.WriteString("\n")
+	}
+
+	// Suggested next step.
+	if suggestion := suggestNextStep(p, activeFeature, productArtifacts, featureArtifacts); suggestion != "" {
+		sb.WriteString(fmt.Sprintf("\n  Suggested next step: %s\n", suggestion))
 	}
 
 	return sysMsg(sb.String())
