@@ -200,3 +200,27 @@ func timeAgo(d time.Duration) string {
 	}
 }
 
+// buildResumeGapMessage returns a system-prompt addition that nudges the AI
+// to acknowledge a time gap when resuming a conversation. Returns "" if the
+// gap is too short to warrant a nudge.
+func buildResumeGapMessage(gap time.Duration) string {
+	switch {
+	case gap < time.Hour:
+		return ""
+	case gap < 7*24*time.Hour:
+		return fmt.Sprintf(
+			"This conversation is being resumed after a gap of %s. "+
+				"The user may need a brief reminder of where things stand. "+
+				"When you respond, naturally acknowledge the gap and briefly "+
+				"recap what was being discussed, then continue with your next "+
+				"question or action.", timeAgo(gap))
+	default:
+		return fmt.Sprintf(
+			"This conversation is being resumed after a long gap of %s. "+
+				"The user likely needs a thorough recap before continuing. "+
+				"When you respond, acknowledge that it's been a while, provide "+
+				"a clear summary of what was covered and what's still open, "+
+				"and suggest a concrete next step.", timeAgo(gap))
+	}
+}
+

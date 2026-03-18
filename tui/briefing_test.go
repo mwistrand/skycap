@@ -255,3 +255,33 @@ func TestTimeAgo(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildResumeGapMessage(t *testing.T) {
+	tests := []struct {
+		gap       time.Duration
+		wantEmpty bool
+		contains  string
+	}{
+		{30 * time.Minute, true, ""},
+		{1 * time.Hour, false, "brief reminder"},
+		{3 * time.Hour, false, "brief reminder"},
+		{5 * 24 * time.Hour, false, "brief reminder"},
+		{7 * 24 * time.Hour, false, "thorough recap"},
+		{14 * 24 * time.Hour, false, "thorough recap"},
+		{60 * 24 * time.Hour, false, "thorough recap"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.gap.String(), func(t *testing.T) {
+			got := buildResumeGapMessage(tt.gap)
+			if tt.wantEmpty && got != "" {
+				t.Errorf("expected empty, got %q", got)
+			}
+			if !tt.wantEmpty && got == "" {
+				t.Error("expected non-empty message")
+			}
+			if tt.contains != "" && !strings.Contains(got, tt.contains) {
+				t.Errorf("expected %q in message, got %q", tt.contains, got)
+			}
+		})
+	}
+}

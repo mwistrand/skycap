@@ -848,6 +848,13 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 			}
 		}
 
+		// If there's a significant time gap, inject a context-setting
+		// system message so the AI gracefully reorients.
+		gap := time.Since(a.dbSession.LastActive)
+		if resumeGapMsg := buildResumeGapMessage(gap); resumeGapMsg != "" {
+			prompt += "\n\n" + resumeGapMsg
+		}
+
 		a.session = ai.RestoreSession(prompt, tools, msgs)
 
 		// Replay messages into chat.
