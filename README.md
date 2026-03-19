@@ -2,6 +2,16 @@
 
 Terminal-based product management assistant that guides developers from product ideas to actionable artifacts.
 
+## Why Skycap?
+
+In a perfect world, there would be no developers and no product managers. Users would be able to get everything they need on their own. But we don't live in a perfect world. So the next world is one where developers work one-on-one with users to deliver what they need. However, for many reasons, that doesn't scale. So we have entire development teams with product managers who interact with end users on developers' behalf.
+
+The quality of AI tools shifts this paradigm up one level. So there is an entire class of problems that do not require developers _or_ product managers. And there is an entire class of problems that no longer require development teams. However, it's not that simple. AI tools also shift product managers to the place of developers for some problems, such that product managers can use AI tools to deliver success without the aid of developers.
+
+The fact is, in order to survive in the age of AI assistance, developers not only need to have experience with AI tools, they also need experience with product management. However, most of us have not spent our careers honing our product management skills. That's where Skycap comes in. Skycap is your product management mentor, guiding you through the process of determining market fit and therefore delivering success to your customers. Without those skills, we don't know what we don't know. Skycap aims to confront you with reality, by directing you to gather evidence from end users, do research, and make the hard decisions yourself. But more than that, Skycap tries to take some of the pain away by filling in some of the blanks for you.
+
+Skycap can't possibly compensate for an expert product manager. But it aims to be the expert product manager you don't have on your team. If Skycap does its job well, at the very least you'll come prepared with the right questions. At best, you won't ever notice or care that you don't have a product manager on your team.
+
 ## Build
 
 ```sh
