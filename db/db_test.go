@@ -6,10 +6,10 @@ import (
 	"testing"
 )
 
-func TestOpen(t *testing.T) {
-	db, err := Open(":memory:")
+func TestOpenSQLite(t *testing.T) {
+	db, err := OpenSQLite(":memory:")
 	if err != nil {
-		t.Fatalf("Open(:memory:) failed: %v", err)
+		t.Fatalf("OpenSQLite(:memory:) failed: %v", err)
 	}
 	defer db.Close()
 
@@ -19,9 +19,9 @@ func TestOpen(t *testing.T) {
 }
 
 func TestMigrate(t *testing.T) {
-	db, err := Open(":memory:")
+	db, err := OpenSQLite(":memory:")
 	if err != nil {
-		t.Fatalf("Open failed: %v", err)
+		t.Fatalf("OpenSQLite failed: %v", err)
 	}
 	defer db.Close()
 
@@ -39,9 +39,9 @@ func TestMigrate(t *testing.T) {
 }
 
 func TestMigrateDropsStaleSchema(t *testing.T) {
-	db, err := Open(":memory:")
+	db, err := OpenSQLite(":memory:")
 	if err != nil {
-		t.Fatalf("Open failed: %v", err)
+		t.Fatalf("OpenSQLite failed: %v", err)
 	}
 	defer db.Close()
 
@@ -69,9 +69,9 @@ func TestMigrateDropsStaleSchema(t *testing.T) {
 }
 
 func TestForeignKeysEnabled(t *testing.T) {
-	db, err := Open(":memory:")
+	db, err := OpenSQLite(":memory:")
 	if err != nil {
-		t.Fatalf("Open failed: %v", err)
+		t.Fatalf("OpenSQLite failed: %v", err)
 	}
 	defer db.Close()
 

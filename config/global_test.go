@@ -393,3 +393,50 @@ func TestPerProviderModelRoundTrip(t *testing.T) {
 		t.Errorf("Ollama.Model = %q", loaded.Ollama.Model)
 	}
 }
+
+func TestResolveStorageBackendDefault(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+
+	if got := cfg.ResolveStorageBackend(); got != "sqlcipher" {
+		t.Errorf("ResolveStorageBackend = %q, want sqlcipher", got)
+	}
+}
+
+func TestResolveStorageBackendFromConfig(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Storage.Backend = "sqlite"
+
+	if got := cfg.ResolveStorageBackend(); got != "sqlite" {
+		t.Errorf("ResolveStorageBackend = %q, want sqlite", got)
+	}
+}
+
+func TestResolveStorageBackendEnvVar(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+	cfg.Storage.Backend = "sqlcipher"
+
+	t.Setenv("SKYCAP_STORAGE_BACKEND", "sqlite")
+	if got := cfg.ResolveStorageBackend(); got != "sqlite" {
+		t.Errorf("ResolveStorageBackend = %q, want sqlite (env var should win)", got)
+	}
+}
+
+func TestResolveStorageBackendNormalizes(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _ := loadGlobalFrom(dir)
+
+	cases := []struct{ in, want string }{
+		{"  SQLite  ", "sqlite"},
+		{"SQLCIPHER", "sqlcipher"},
+		{"\tsqlite\n", "sqlite"},
+	}
+	for _, tc := range cases {
+		cfg.Storage.Backend = tc.in
+		if got := cfg.ResolveStorageBackend(); got != tc.want {
+			t.Errorf("ResolveStorageBackend(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

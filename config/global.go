@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -15,10 +16,18 @@ type GlobalConfig struct {
 	Gemini       GeminiConfig       `toml:"gemini"`
 	Ollama       OllamaConfig       `toml:"ollama"`
 	Defaults     DefaultsConfig     `toml:"defaults"`
+	Storage      StorageConfig      `toml:"storage"`
 	Integrations IntegrationsConfig `toml:"integrations"`
 
 	// path is the resolved file path, set after Load.
 	path string
+}
+
+// StorageConfig controls which database backend Skycap uses for its
+// local data store. Default is "sqlcipher" (encrypted at rest); set to
+// "sqlite" to opt out of encryption.
+type StorageConfig struct {
+	Backend string `toml:"backend"`
 }
 
 // AnthropicConfig holds Anthropic API credentials.
@@ -125,6 +134,9 @@ func loadGlobalFrom(dir string) (*GlobalConfig, error) {
 		Defaults: DefaultsConfig{
 			Provider:  "anthropic",
 			OutputDir: "~/Documents/skycap",
+		},
+		Storage: StorageConfig{
+			Backend: "sqlcipher",
 		},
 	}
 	cfg.path = filepath.Join(dir, "config.toml")
@@ -251,6 +263,28 @@ func (c *GlobalConfig) ResolveModelForProvider(provider string) string {
 		return c.Defaults.Model
 	}
 	return ""
+}
+
+// ResolveStorageBackend returns the configured storage backend, defaulting
+// to "sqlcipher" when unset. Environment variable SKYCAP_STORAGE_BACKEND
+// takes precedence so CI and tests can override. The result is trimmed
+// and lowercased so cosmetic differences (whitespace, case) don't reach
+// the factory and surface as cryptic "unknown backend" errors.
+func (c *GlobalConfig) ResolveStorageBackend() string {
+	b := os.Getenv("SKYCAP_STORAGE_BACKEND")
+	if b == "" {
+		b = c.Storage.Backend
+	}
+	b = strings.ToLower(strings.TrimSpace(b))
+	if b == "" {
+		return "sqlcipher"
+	}
+	return b
+}
+
+// SupportedBackends returns the list of all valid storage backend names.
+func SupportedBackends() []string {
+	return []string{"sqlite", "sqlcipher"}
 }
 
 // ResolveOllamaBaseURL returns the Ollama base URL, preferring the environment variable

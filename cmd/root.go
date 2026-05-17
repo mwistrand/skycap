@@ -42,21 +42,11 @@ func runTUI() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	path, err := dbPath()
-	if err != nil {
-		return err
-	}
-	database, err := db.Open(path)
+	database, store, err := openStore(globalCfg)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer database.Close()
-
-	if err := db.Migrate(database); err != nil {
-		return fmt.Errorf("migrate database: %w", err)
-	}
-
-	store := db.NewSQLiteStore(database)
 
 	appCtx, err := config.ResolveContext()
 	if err != nil {
@@ -123,21 +113,16 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	dbPath, err := dbPath()
+	globalCfg, err := config.LoadGlobal()
 	if err != nil {
-		return err
+		return fmt.Errorf("load config: %w", err)
 	}
-	database, err := db.Open(dbPath)
+
+	database, store, err := openStore(globalCfg)
 	if err != nil {
 		return err
 	}
 	defer database.Close()
-
-	if err := db.Migrate(database); err != nil {
-		return err
-	}
-
-	store := db.NewSQLiteStore(database)
 
 	// Allow re-init if the .skycaprc references a product that no longer exists.
 	if existing != nil {

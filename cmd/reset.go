@@ -29,21 +29,17 @@ Configuration files and project-level files (.skycaprc) are not affected.`,
 }
 
 func runReset(cmd *cobra.Command, args []string) error {
-	path, err := dbPath()
+	globalCfg, err := config.LoadGlobal()
 	if err != nil {
-		return err
+		return fmt.Errorf("load config: %w", err)
 	}
-	database, err := db.Open(path)
+
+	database, store, err := openStore(globalCfg)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer database.Close()
 
-	if err := db.Migrate(database); err != nil {
-		return fmt.Errorf("migrate: %w", err)
-	}
-
-	store := db.NewSQLiteStore(database)
 	ctx := context.Background()
 
 	switch len(args) {
@@ -58,7 +54,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	}
 }
 
-func resetAll(ctx context.Context, store *db.SQLiteStore) error {
+func resetAll(ctx context.Context, store db.Store) error {
 	products, err := store.ListProducts(ctx)
 	if err != nil {
 		return err
@@ -92,7 +88,7 @@ func resetAll(ctx context.Context, store *db.SQLiteStore) error {
 	return nil
 }
 
-func resetProduct(ctx context.Context, store *db.SQLiteStore, slug string) error {
+func resetProduct(ctx context.Context, store db.Store, slug string) error {
 	p, err := store.GetProduct(ctx, slug)
 	if err != nil {
 		return err
@@ -128,7 +124,7 @@ func resetProduct(ctx context.Context, store *db.SQLiteStore, slug string) error
 	return nil
 }
 
-func resetFeature(ctx context.Context, store *db.SQLiteStore, productSlug, featureSlug string) error {
+func resetFeature(ctx context.Context, store db.Store, productSlug, featureSlug string) error {
 	p, err := store.GetProduct(ctx, productSlug)
 	if err != nil {
 		return err

@@ -5,9 +5,9 @@ import "testing"
 // newTestStore creates an in-memory SQLiteStore with migrations applied.
 func newTestStore(t *testing.T) *SQLiteStore {
 	t.Helper()
-	d, err := Open(":memory:")
+	d, err := OpenSQLite(":memory:")
 	if err != nil {
-		t.Fatalf("Open failed: %v", err)
+		t.Fatalf("OpenSQLite failed: %v", err)
 	}
 	t.Cleanup(func() { d.Close() })
 

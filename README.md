@@ -15,12 +15,17 @@ Skycap can't possibly compensate for an expert product manager. But it aims to b
 ## Build
 
 ```sh
-make build       # builds bin/skycap
-make install     # installs to $GOPATH/bin
-make test        # runs all tests
-make release     # cross-compiles for macOS, Linux, and Windows
-make clean       # removes build artifacts
+make build            # builds bin/skycap (SQLCipher, requires CGO)
+make install          # installs to $GOPATH/bin (SQLCipher, requires CGO)
+make test             # runs all tests with SQLCipher
+make build-portable   # pure-Go build, no CGO, SQLite only
+make test-portable    # runs tests against the pure-Go build
+make release          # host-platform SQLCipher binary in dist/
+make release-portable # cross-compiles pure-Go binaries for macOS, Linux, Windows
+make clean            # removes build artifacts
 ```
+
+The default build links SQLCipher in-tree (no system `libsqlcipher` needed at runtime) and requires CGO. Use the `*-portable` targets if you need a no-CGO build or are cross-compiling without a C toolchain. Those binaries omit SQLCipher and fall back to plain SQLite only.
 
 ## Usage
 
@@ -132,6 +137,9 @@ provider = "anthropic"            # "anthropic", "openai", "gemini", or "ollama"
 model = "claude-opus-4-6"         # default model for the chosen provider
 output_dir = "~/Documents/skycap" # default output directory
 
+[storage]
+backend = "sqlcipher"             # "sqlcipher" (default, encrypted) or "sqlite"
+
 [anthropic]
 api_key = "sk-ant-..."
 # model = "claude-opus-4-6"          # optional per-provider default model
@@ -165,6 +173,7 @@ These environment variables take precedence over config file values:
 | `SKYCAP_OPENAI_API_KEY` | OpenAI API key |
 | `SKYCAP_GEMINI_API_KEY` | Gemini API key |
 | `SKYCAP_OLLAMA_BASE_URL` | Ollama server URL (default: `http://localhost:11434`) |
+| `SKYCAP_STORAGE_BACKEND` | Storage backend (`sqlcipher` or `sqlite`) |
 
 ### Project config: `.skycaprc`
 
@@ -197,4 +206,19 @@ Skycap stores its database and runtime state in the XDG data directory:
 | Linux/macOS | `~/.local/share/skycap/` |
 | Custom | `$XDG_DATA_HOME/skycap/` |
 
-The SQLite database (`skycap.db`) and session context (`context.json`) are stored here. The schema is migrated automatically on startup.
+The database (`skycap.db`) and session context (`context.json`) are
+stored here. The schema is migrated automatically on startup.
+
+### Encryption at rest
+
+By default Skycap stores its database with **SQLCipher** (AES-256-CBC, HMAC-SHA512). The encryption key is generated on first run and stored in your OS keychain (macOS Keychain, Linux libsecret / Secret Service, or Windows Credential Manager) under the service name `skycap` and account `db-encryption-key`. No passphrase prompt is required (the keychain unlocks it transparently) and the key never touches disk outside the keychain.
+
+To opt out of encryption, set `[storage] backend = "sqlite"` in the global config, or set `SKYCAP_STORAGE_BACKEND=sqlite`. Switching backends does not migrate data; the previous database file becomes inaccessible to the other backend. If you previously had a plaintext database, Skycap detects this and refuses to mis-open it as encrypted. It tells you to either keep using `sqlite` or back the file up and start fresh.
+
+#### Linux Secret Service requirement
+
+On Linux the keychain is provided by D-Bus and requires a running Secret Service implementation (`gnome-keyring`, `KWallet`, or `KeePassXC` with Secret Service enabled). Headless servers and minimal containers usually have none of these: if you see "OS keychain access timed out" or a D-Bus error at startup, set `SKYCAP_STORAGE_BACKEND=sqlite`.
+
+#### Portable builds
+
+The pure-Go `make build-portable` binary omits SQLCipher entirely. With it, you must set `backend = "sqlite"` (or `SKYCAP_STORAGE_BACKEND=sqlite`); any command that touches the database will otherwise fail with a clear error pointing at this requirement.

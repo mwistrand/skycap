@@ -16,9 +16,9 @@ func ctx() context.Context { return context.Background() }
 
 func newTestApp(t *testing.T) *App {
 	t.Helper()
-	database, err := db.Open(":memory:")
+	database, err := db.OpenSQLite(":memory:")
 	if err != nil {
-		t.Fatalf("Open: %v", err)
+		t.Fatalf("OpenSQLite: %v", err)
 	}
 	t.Cleanup(func() { database.Close() })
 
