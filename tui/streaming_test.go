@@ -8,6 +8,72 @@ import (
 	"github.com/mwistrand/skycap/ai"
 )
 
+// TestStartStream_FreshContextEachCall guards against the regression
+// where a single long-lived context, created once in NewApp, was reused
+// for every stream: any cancel then left every subsequent stream
+// starting from an already-cancelled context, so Stream() returned
+// context.Canceled forever and the app appeared bricked. startStream
+// must produce a non-cancelled context on every call, even after a
+// prior cancel.
+func TestStartStream_FreshContextEachCall(t *testing.T) {
+	app := newTestApp(t)
+
+	ctx1 := app.startStream()
+	if ctx1.Err() != nil {
+		t.Fatalf("first ctx already cancelled: %v", ctx1.Err())
+	}
+
+	// Simulate an in-flight cancel (Ctrl+C while streaming, etc.).
+	app.endStream()
+	if ctx1.Err() == nil {
+		t.Error("endStream did not cancel the in-flight ctx")
+	}
+	if app.streamCancel != nil {
+		t.Error("endStream did not clear streamCancel")
+	}
+
+	// The next stream must get a brand-new, non-cancelled context.
+	ctx2 := app.startStream()
+	if ctx2.Err() != nil {
+		t.Fatalf("second ctx unexpectedly cancelled: %v", ctx2.Err())
+	}
+	if ctx2 == ctx1 {
+		t.Error("startStream returned the same ctx instance as before")
+	}
+}
+
+// TestStartStream_CancelsPriorCtx verifies that calling startStream
+// while a previous stream is still in flight cancels the prior ctx, so
+// the prior producer can exit promptly instead of running in parallel.
+func TestStartStream_CancelsPriorCtx(t *testing.T) {
+	app := newTestApp(t)
+
+	ctx1 := app.startStream()
+	ctx2 := app.startStream()
+
+	if ctx1.Err() == nil {
+		t.Error("starting a new stream did not cancel the prior ctx")
+	}
+	if ctx2.Err() != nil {
+		t.Errorf("new ctx unexpectedly cancelled: %v", ctx2.Err())
+	}
+}
+
+// TestEndStream_SafeWithoutActiveStream verifies endStream is a no-op
+// when no stream is in flight. This matters because Ctrl+C calls
+// endStream unconditionally — including immediately after launch,
+// before any stream has been started.
+func TestEndStream_SafeWithoutActiveStream(t *testing.T) {
+	app := newTestApp(t)
+
+	// Should not panic.
+	app.endStream()
+
+	if app.streamCancel != nil {
+		t.Error("endStream on a fresh app left streamCancel non-nil")
+	}
+}
+
 func TestWaitForStreamChunkText(t *testing.T) {
 	ch := make(chan ai.StreamChunk, 1)
 	ch <- ai.StreamChunk{Type: "content_block_delta", Delta: "hello"}

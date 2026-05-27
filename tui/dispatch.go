@@ -1448,8 +1448,9 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 			result.StreamRequest.Model = a.activeModel
 		}
 
-		ch, err := a.aiClient.StreamWithRetry(a.streamCtx, *result.StreamRequest)
+		ch, err := a.aiClient.StreamWithRetry(a.startStream(), *result.StreamRequest)
 		if err != nil {
+			a.endStream()
 			a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: "✗ " + err.Error()})
 			return nil
 		}

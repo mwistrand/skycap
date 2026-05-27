@@ -29,21 +29,20 @@ type App struct {
 	modelPicker    *ModelPicker    // non-nil when the model picker overlay is active
 
 	// AI state.
-	activeProvider         string             // current provider (overrides config default)
-	activeModel            string             // current model (overrides config default)
-	aiClient               ai.Provider
-	session                *ai.ConversationSession
-	dbSession              *db.Session            // current DB session record
-	streaming              bool                   // true while streaming an AI response
-	streamBuf              *strings.Builder       // accumulates the current AI response
-	streamCh               <-chan ai.StreamChunk  // active stream channel
-	streamCtx              context.Context        // cancellable context for in-flight streams
-	streamCancel           context.CancelFunc     // cancels streamCtx
-	streamToolUsed         bool                   // true if a tool was invoked during the current stream
-	intakeJustCompleted    bool                   // true if intake completed during the current stream
-	pendingResumeContinue  bool                   // true when waiting for y/N after session resume
-	followUpAttempted      bool                   // true after one ephemeral follow-up to prevent loops
-	generation             *GenerationMeta        // non-nil when streaming a generation (not conversation)
+	activeProvider        string // current provider (overrides config default)
+	activeModel           string // current model (overrides config default)
+	aiClient              ai.Provider
+	session               *ai.ConversationSession
+	dbSession             *db.Session           // current DB session record
+	streaming             bool                  // true while streaming an AI response
+	streamBuf             *strings.Builder      // accumulates the current AI response
+	streamCh              <-chan ai.StreamChunk // active stream channel
+	streamCancel          context.CancelFunc    // cancels the in-flight stream; nil between streams
+	streamToolUsed        bool                  // true if a tool was invoked during the current stream
+	intakeJustCompleted   bool                  // true if intake completed during the current stream
+	pendingResumeContinue bool                  // true when waiting for y/N after session resume
+	followUpAttempted     bool                  // true after one ephemeral follow-up to prevent loops
+	generation            *GenerationMeta       // non-nil when streaming a generation (not conversation)
 
 	width  int
 	height int
@@ -101,25 +100,45 @@ func NewApp(
 		}
 	}
 
-	streamCtx, streamCancel := context.WithCancel(context.Background())
-
 	return App{
-		ctx:          appCtx,
-		store:        store,
-		globalCfg:    globalCfg,
-		projectCfg:   projectCfg,
+		ctx:            appCtx,
+		store:          store,
+		globalCfg:      globalCfg,
+		projectCfg:     projectCfg,
 		contextBar:     cb,
 		chatView:       chat,
 		prompt:         prompt,
 		hintBar:        hintBar,
 		commandPalette: palette,
 		activeProvider: activeProvider,
-		activeModel:   activeModel,
-		aiClient:      aiClient,
-		streamBuf:    &strings.Builder{},
-		streamCtx:    streamCtx,
-		streamCancel: streamCancel,
+		activeModel:    activeModel,
+		aiClient:       aiClient,
+		streamBuf:      &strings.Builder{},
 	}
+}
+
+// startStream returns a fresh cancellable context for a new stream,
+// cancelling any prior stream's context first. Each stream owns its own
+// context so cancelling one (Ctrl+C, error cleanup) can never leave a
+// later stream starting from an already-cancelled context. Pair with
+// endStream when the stream ends or errors out.
+func (a *App) startStream() context.Context {
+	if a.streamCancel != nil {
+		a.streamCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.streamCancel = cancel
+	return ctx
+}
+
+// endStream cancels the in-flight stream's context, releasing any
+// producer goroutine parked on it, and clears the cancel func. Safe to
+// call when no stream is active.
+func (a *App) endStream() {
+	if a.streamCancel != nil {
+		a.streamCancel()
+	}
+	a.streamCancel = nil
 }
 
 // Init returns a command to trigger model selection if no model is configured.
@@ -175,7 +194,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// When the model picker is active, delegate all keys to it.
 		if a.modelPicker != nil {
 			if msg.Type == tea.KeyCtrlC {
-				a.streamCancel()
+				a.endStream()
 				return a, tea.Quit
 			}
 			cmd := a.modelPicker.Update(msg)
@@ -184,7 +203,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		switch msg.Type {
 		case tea.KeyCtrlC:
-			a.streamCancel()
+			a.endStream()
 			return a, tea.Quit
 		case tea.KeyEsc:
 			if a.commandPalette.Visible() {
@@ -239,6 +258,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case streamReadyMsg:
 		if msg.Err != nil {
 			a.streaming = false
+			a.endStream()
 			a.chatView.replaceLastAIMessage("")
 			a.chatView.AddMessage(ChatMessage{
 				Role:    RoleSystem,
@@ -426,7 +446,7 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 
 			req := a.session.ToRequest(a.activeModel)
 			client := a.aiClient
-			ctx := a.streamCtx
+			ctx := a.startStream()
 			return a, func() tea.Msg {
 				ch, err := client.StreamWithRetry(ctx, req)
 				return streamReadyMsg{Ch: ch, Err: err}
@@ -474,7 +494,7 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 
 	req := a.session.ToRequest(a.activeModel)
 	client := a.aiClient
-	ctx := a.streamCtx
+	ctx := a.startStream()
 	return a, func() tea.Msg {
 		ch, err := client.StreamWithRetry(ctx, req)
 		return streamReadyMsg{Ch: ch, Err: err}
@@ -485,6 +505,7 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		a.streaming = false
+		a.endStream()
 		// Replace the "..." placeholder so it doesn't linger above the error.
 		a.chatView.replaceLastAIMessage("")
 		a.chatView.AddMessage(ChatMessage{
@@ -537,7 +558,7 @@ func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 					Messages:  ephemeralMsgs,
 					Tools:     a.session.Tools,
 				}
-				ch, err := a.aiClient.StreamWithRetry(a.streamCtx, req)
+				ch, err := a.aiClient.StreamWithRetry(a.startStream(), req)
 				if err != nil {
 					a.chatView.AddMessage(ChatMessage{
 						Role:    RoleSystem,
@@ -576,6 +597,7 @@ func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 		// Auto-checkpoint after every completed AI response.
 		a.autoCheckpoint()
 
+		a.endStream()
 		a.streamBuf.Reset()
 		a.streamCh = nil
 		a.streamToolUsed = false
