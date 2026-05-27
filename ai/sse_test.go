@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"os"
 	"testing"
+	"unicode/utf8"
 )
 
 func parseFixture(t *testing.T, filename string) []StreamChunk {
@@ -97,6 +98,50 @@ func TestSSEToolUse(t *testing.T) {
 	expectedInput := `{"problem_statement": "Devs skip product thinking"}`
 	if tc.ToolInput != expectedInput {
 		t.Errorf("ToolInput = %q, want %q", tc.ToolInput, expectedInput)
+	}
+}
+
+// TestSSE_MalformedJSONDoesNotTerminate verifies that a single
+// garbled data: line is skipped — not treated as a terminal event —
+// so a provider hiccup mid-stream doesn't truncate an otherwise
+// healthy turn. (The skip is also logged at Debug under
+// SKYCAP_DEBUG; the test asserts the behaviour rather than the log
+// line itself.)
+func TestSSE_MalformedJSONDoesNotTerminate(t *testing.T) {
+	parser := NewSSEParser()
+
+	// Garbled JSON: parser must return (nil, false) — not terminate.
+	chunks, done := parser.Parse(`data: {not valid json`)
+	if done {
+		t.Error("malformed event must not terminate the stream")
+	}
+	if len(chunks) != 0 {
+		t.Errorf("malformed event must produce no chunks, got %d", len(chunks))
+	}
+
+	// Subsequent well-formed delta still parses normally.
+	parser.Parse(`event: content_block_delta`)
+	chunks, _ = parser.Parse(`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`)
+	if len(chunks) != 1 || chunks[0].Delta != "ok" {
+		t.Errorf("subsequent valid delta should parse: got %+v", chunks)
+	}
+}
+
+// TestTruncate checks that clipping a log payload backs up to a rune
+// boundary so a multi-byte character split by the byte budget never
+// reaches the log as invalid UTF-8.
+func TestTruncate(t *testing.T) {
+	// "héllo" — 'é' is two bytes (0xc3 0xa9). A byte budget of 2 lands
+	// mid-rune; truncate must back up to before 'é'.
+	got := truncate("héllo", 2)
+	if !utf8.ValidString(got) {
+		t.Errorf("truncate produced invalid UTF-8: %q", got)
+	}
+	if got != "h…" {
+		t.Errorf("truncate(%q, 2) = %q, want %q", "héllo", got, "h…")
+	}
+	if s := truncate("short", 50); s != "short" {
+		t.Errorf("truncate must return input unchanged when within budget: %q", s)
 	}
 }
 

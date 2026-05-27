@@ -24,6 +24,9 @@ func newSetupCmd() *cobra.Command {
 }
 
 func runSetup(cmd *cobra.Command, args []string) error {
+	closeLog := initLogging(false)
+	defer closeLog()
+
 	cfg, err := config.LoadGlobal()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)

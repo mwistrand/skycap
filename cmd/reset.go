@@ -29,6 +29,9 @@ Configuration files and project-level files (.skycaprc) are not affected.`,
 }
 
 func runReset(cmd *cobra.Command, args []string) error {
+	closeLog := initLogging(false)
+	defer closeLog()
+
 	globalCfg, err := config.LoadGlobal()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)

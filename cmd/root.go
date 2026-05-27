@@ -41,6 +41,9 @@ func NewRootCmd() *cobra.Command {
 }
 
 func runTUI() error {
+	closeLog := initLogging(true)
+	defer closeLog()
+
 	globalCfg, err := config.LoadGlobal()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
@@ -140,6 +143,9 @@ func newInitCmd() *cobra.Command {
 }
 
 func runInit(cmd *cobra.Command, args []string) error {
+	closeLog := initLogging(false)
+	defer closeLog()
+
 	existing, dir, err := config.FindProjectConfig("")
 	if err != nil {
 		return err

@@ -191,6 +191,15 @@ config file values:
 | `SKYCAP_OLLAMA_BASE_URL` | Ollama server URL (default: `http://localhost:11434`) |
 | `SKYCAP_STORAGE_BACKEND` | Storage backend (`sqlcipher` or `sqlite`) |
 
+#### Debugging
+
+Set `SKYCAP_DEBUG=1` to enable structured (JSON) debug logging; it is off
+by default. In the interactive TUI the log is written append-only to
+`skycap.log` in the data directory (`$XDG_DATA_HOME/skycap` or
+`~/.local/share/skycap`) so it doesn't corrupt the screen; for non-interactive
+commands (`skycap setup`, `skycap reset`, `skycap init`) it goes to stderr.
+The file is not rotated, so delete it when you're done debugging.
+
 ### Project config: `.skycaprc`
 
 Created by `skycap init` in a project directory. Links the directory to a Skycap product.

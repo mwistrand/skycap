@@ -2,8 +2,24 @@ package ai
 
 import (
 	"encoding/json"
+	"log/slog"
 	"strings"
+	"unicode/utf8"
 )
+
+// truncate returns s clipped to at most n bytes with an ellipsis when
+// shortened. Used to bound the size of log payloads on malformed input.
+// The cut is backed up to a rune boundary so we never emit a split
+// multi-byte sequence into the log.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
+}
 
 // SSEParser parses Anthropic streaming SSE events line by line.
 // It accumulates tool_use input across multiple deltas and emits
@@ -47,6 +63,17 @@ func (p *SSEParser) Parse(line string) ([]StreamChunk, bool) {
 
 	var event map[string]any
 	if err := json.Unmarshal([]byte(data), &event); err != nil {
+		// Don't terminate the stream — a single malformed event
+		// (provider hiccup, mid-flight truncation) shouldn't kill an
+		// otherwise healthy turn. Log so it's diagnosable post-hoc.
+		// The line itself can be sensitive (tool inputs, prompts), so
+		// log the truncated head and the error rather than the full
+		// payload.
+		slog.Debug("SSE event JSON parse failed",
+			"err", err,
+			"head", truncate(data, 120),
+			"len", len(data),
+		)
 		return nil, false
 	}
 
@@ -115,7 +142,7 @@ func (p *SSEParser) Parse(line string) ([]StreamChunk, bool) {
 		chunks = append(chunks, StreamChunk{Type: "error", Error: formatErrorEvent(errObj), ErrorType: errType})
 		return chunks, true
 
-	// Ignored event types: message_start, ping, etc.
+		// Ignored event types: message_start, ping, etc.
 	}
 
 	return chunks, false

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/zalando/go-keyring"
@@ -93,6 +94,12 @@ func keyringGet(service, user string) (string, error) {
 	case r := <-ch:
 		return r.val, r.err
 	case <-time.After(keyringTimeout):
+		// The keyring call is still in flight in a goroutine we no
+		// longer own; documented and accepted for a one-shot CLI
+		// startup. Log so the leak is at least diagnosable when
+		// SKYCAP_DEBUG=1.
+		slog.Warn("keychain Get timed out — goroutine and libsecret call may leak for process lifetime",
+			"service", service, "account", user, "timeout", keyringTimeout)
 		return "", fmt.Errorf("OS keychain access timed out after %s; on Linux, ensure a Secret Service provider (gnome-keyring, KWallet, KeePassXC) is running, or set [storage] backend = \"sqlite\"", keyringTimeout)
 	}
 }
@@ -104,6 +111,8 @@ func keyringSet(service, user, value string) error {
 	case err := <-ch:
 		return err
 	case <-time.After(keyringTimeout):
+		slog.Warn("keychain Set timed out — goroutine and libsecret call may leak for process lifetime",
+			"service", service, "account", user, "timeout", keyringTimeout)
 		return fmt.Errorf("OS keychain access timed out after %s; on Linux, ensure a Secret Service provider is running, or set [storage] backend = \"sqlite\"", keyringTimeout)
 	}
 }

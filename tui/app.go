@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/google/uuid"
 	"github.com/mwistrand/skycap/ai"
 	"github.com/mwistrand/skycap/config"
 	"github.com/mwistrand/skycap/db"
@@ -38,6 +40,12 @@ type App struct {
 	streamBuf             *strings.Builder      // accumulates the current AI response
 	streamCh              <-chan ai.StreamChunk // active stream channel
 	streamCancel          context.CancelFunc    // cancels the in-flight stream; nil between streams
+	// streamLogger is slog.Default() pre-scoped with turn_id so that
+	// every log entry produced inside one chat turn is greppable as a
+	// unit. Set by startStream, used everywhere stream lifecycle events
+	// are logged. Nil before the first stream — call streamLog() rather
+	// than dereferencing directly.
+	streamLogger *slog.Logger
 	// bgCtx scopes background AI/DB work the user kicked off via the
 	// UI but that we don't want to block the bubbletea loop on (recap
 	// summarisation, auto-checkpoint, async UpdateCheckpointSummary).
@@ -153,6 +161,15 @@ func (a *App) startStream() context.Context {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.streamCancel = cancel
+	// Fresh turn_id for every stream so log entries for one chat turn
+	// can be grep'd as a unit even when the user fires several in
+	// quick succession.
+	a.streamLogger = slog.Default().With(
+		"turn_id", uuid.NewString(),
+		"provider", a.activeProvider,
+		"model", a.activeModel,
+	)
+	a.streamLogger.Debug("stream started")
 	return ctx
 }
 
@@ -162,8 +179,20 @@ func (a *App) startStream() context.Context {
 func (a *App) endStream() {
 	if a.streamCancel != nil {
 		a.streamCancel()
+		a.streamLog().Debug("stream ended")
 	}
 	a.streamCancel = nil
+	a.streamLogger = nil
+}
+
+// streamLog returns the current per-turn logger, or slog.Default() if
+// no stream is active. Callers can use it unconditionally without
+// nil-checking.
+func (a *App) streamLog() *slog.Logger {
+	if a.streamLogger != nil {
+		return a.streamLogger
+	}
+	return slog.Default()
 }
 
 // Init returns a command to trigger model selection if no model is configured.
@@ -282,6 +311,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case streamReadyMsg:
 		if msg.Err != nil {
+			a.streamLog().Error("stream setup failed", "err", msg.Err)
 			a.streaming = false
 			a.endStream()
 			a.chatView.replaceLastAIMessage("")
@@ -529,6 +559,7 @@ func (a *App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 // handleStreamToken processes a chunk from the streaming AI response.
 func (a *App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
+		a.streamLog().Error("stream chunk error", "err", msg.Err, "bytes_received", a.streamBuf.Len())
 		a.streaming = false
 		a.endStream()
 		// Replace the "..." placeholder so it doesn't linger above the error.
@@ -841,8 +872,11 @@ func (a *App) autoCheckpoint() {
 // app run. Tagging it as "auto-checkpoint" (not "intake update", which
 // the previous code did) lets the user reason about what failed; the
 // one-shot behaviour keeps a persistent failure (e.g. disk full) from
-// drowning the chat in noise the user can't act on.
+// drowning the chat in noise the user can't act on. Every failure is
+// still logged so the suppression doesn't hide repeat occurrences from
+// the debug log.
 func (a *App) checkpointWarn(err error) {
+	a.streamLog().Error("auto-checkpoint failed", "err", err, "suppressed_chat", a.checkpointWarned)
 	if a.checkpointWarned {
 		return
 	}
