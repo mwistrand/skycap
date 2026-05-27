@@ -6,7 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 func serveFixture(t *testing.T, filename string) *httptest.Server {
@@ -109,6 +112,100 @@ func TestStreamServerError(t *testing.T) {
 	}
 	if apiErr.StatusCode != 500 {
 		t.Errorf("StatusCode = %d, want 500", apiErr.StatusCode)
+	}
+}
+
+// streamProducerStacks returns the stack trace of every live goroutine whose
+// frames mention marker. Inspecting stacks rather than runtime.NumGoroutine()
+// keeps the assertion exact and immune to httptest, transport, and parallel-
+// test goroutines that pollute a process-wide count.
+func streamProducerStacks(marker string) []string {
+	buf := make([]byte, 1<<20)
+	n := runtime.Stack(buf, true)
+	var matches []string
+	for _, g := range strings.Split(string(buf[:n]), "\n\n") {
+		if strings.Contains(g, marker) {
+			matches = append(matches, g)
+		}
+	}
+	return matches
+}
+
+// waitFor polls cond until it holds or timeout elapses.
+func waitFor(timeout time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return true
+}
+
+// TestStreamConsumerDropDoesNotLeak is the regression test for the producer
+// goroutine leak: when the consumer stops draining the channel and cancels its
+// context, the producer must exit. Pre-fix, an unconditional `ch <- chunk`
+// blocked forever once the 64-slot buffer filled — the consumer was gone, so
+// nothing reached the parked send: ctx cancellation only ran at scanner.Scan()
+// boundaries, never the send, and the goroutine + HTTP body leaked. The fix
+// makes the send select on ctx.Done().
+//
+// The producer is identified by its stack frame, so the assertion is exact. We
+// first wait until it is parked on a blocked send (buffer full, consumer gone),
+// which is the precise precondition under which the leak manifests, then cancel
+// and require the goroutine to disappear. We never drain ch: draining would let
+// the pre-fix code make progress past the blocked send and mask the regression.
+func TestStreamConsumerDropDoesNotLeak(t *testing.T) {
+	const (
+		numEvents = 200 // > the 64-slot buffer, so the producer must block on send
+		marker    = "ai.(*Client).Stream.func1"
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		flusher, _ := w.(http.Flusher)
+		for i := 0; i < numEvents; i++ {
+			fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"x\"}}\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		// Hold the response open so the client drives its own context.
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	client := NewClient("test-key", "test-model")
+	client.baseURL = server.URL
+
+	ctx, cancel := context.WithCancel(context.Background())
+	if _, err := client.Stream(ctx, CompletionRequest{
+		MaxTokens: 100,
+		Messages:  []Message{{Role: "user", Content: "hi"}},
+	}); err != nil {
+		cancel()
+		t.Fatalf("Stream: %v", err)
+	}
+	// Intentionally never read ch — the premise is a consumer that walks away.
+
+	// Wait until the producer is parked trying to send, i.e. the buffer is
+	// full and the consumer is gone. The blocked state is reported in the
+	// goroutine header: "[chan send]" pre-fix, "[select]" post-fix.
+	parkedOnSend := func() bool {
+		s := streamProducerStacks(marker)
+		return len(s) == 1 &&
+			(strings.Contains(s[0], "[chan send]") || strings.Contains(s[0], "[select]"))
+	}
+	if !waitFor(2*time.Second, parkedOnSend) {
+		cancel()
+		t.Fatal("producer never parked on a blocked send")
+	}
+
+	cancel()
+
+	if !waitFor(3*time.Second, func() bool { return len(streamProducerStacks(marker)) == 0 }) {
+		t.Fatal("producer goroutine leaked after ctx cancel with consumer gone")
 	}
 }
 

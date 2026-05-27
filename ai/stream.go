@@ -47,17 +47,17 @@ func (c *Client) Stream(ctx context.Context, req CompletionRequest) (<-chan Stre
 		scanner := bufio.NewScanner(resp.Body)
 
 		for scanner.Scan() {
-			// Check context cancellation.
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
-
 			line := scanner.Text()
 			chunks, done := parser.Parse(line)
 			for _, chunk := range chunks {
-				ch <- chunk
+				// Ctx-aware send. Without this, a dropped consumer
+				// blocks forever on a full buffered channel, pinning
+				// the goroutine and the underlying HTTP connection.
+				select {
+				case ch <- chunk:
+				case <-ctx.Done():
+					return
+				}
 			}
 			if done {
 				return
