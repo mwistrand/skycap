@@ -1,6 +1,10 @@
 package db
 
 import (
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -46,5 +50,143 @@ func TestNew_SQLiteHappyPath(t *testing.T) {
 		t.Fatal("expected non-nil store")
 	}
 	assertTablesExist(t, d)
-	assertUserVersion(t, d, schemaVersion)
+	assertUserVersion(t, d, schemaVersion())
+}
+
+// TestNew_BackupOnPendingMigration verifies that an existing database
+// with pending migrations gets a snapshot under
+// <dir>/backups/skycap.db.v<N>.bak before any schema change runs, that
+// the snapshot is a usable pre-migration database, and that user data
+// survives the migration.
+func TestNew_BackupOnPendingMigration(t *testing.T) {
+	dir := t.TempDir()
+	dbFile := filepath.Join(dir, "skycap.db")
+
+	// Seed: a baseline-v2 database with one row of real data.
+	seed, _, err := New(Config{Backend: BackendSQLite, Path: dbFile})
+	if err != nil {
+		t.Fatalf("seed New: %v", err)
+	}
+	if _, err := seed.Exec(
+		"INSERT INTO products (id, slug, name) VALUES (?, ?, ?)",
+		"p1", "preserve-me", "Preserve",
+	); err != nil {
+		t.Fatalf("seed insert: %v", err)
+	}
+	preVersion := schemaVersion()
+	if err := seed.Close(); err != nil {
+		t.Fatalf("close seed: %v", err)
+	}
+
+	// Add a synthetic forward migration so the next New() has pending
+	// work to do. schemaVersion() now reports preVersion+1.
+	orig := migrations
+	migrations = append([]Migration{}, migrations...)
+	migrations = append(migrations, Migration{
+		Version: preVersion + 1,
+		Up: func(tx *sql.Tx) error {
+			_, err := tx.Exec("ALTER TABLE products ADD COLUMN notes TEXT")
+			return err
+		},
+	})
+	t.Cleanup(func() { migrations = orig })
+
+	d, _, err := New(Config{Backend: BackendSQLite, Path: dbFile})
+	if err != nil {
+		t.Fatalf("New (with pending migration): %v", err)
+	}
+	defer d.Close()
+
+	// Backup file is labelled with the pre-migration version.
+	backupPath := filepath.Join(dir, "backups", fmt.Sprintf("skycap.db.v%d.bak", preVersion))
+	info, err := os.Stat(backupPath)
+	if err != nil {
+		t.Fatalf("backup file at %s missing: %v", backupPath, err)
+	}
+	if info.Size() == 0 {
+		t.Errorf("backup file is empty")
+	}
+
+	// The backup is a usable rollback target, not just a file that
+	// exists: reopen it and confirm it holds the pre-migration schema and
+	// data.
+	backup, err := OpenSQLite(backupPath)
+	if err != nil {
+		t.Fatalf("reopen backup: %v", err)
+	}
+	defer backup.Close()
+	assertUserVersion(t, backup, preVersion)
+	var backupName string
+	if err := backup.QueryRow("SELECT name FROM products WHERE id = 'p1'").Scan(&backupName); err != nil {
+		t.Fatalf("read product from backup: %v", err)
+	}
+	if backupName != "Preserve" {
+		t.Errorf("backup product name = %q, want %q", backupName, "Preserve")
+	}
+	// The snapshot predates the migration, so its column must be absent.
+	if _, err := backup.Exec("UPDATE products SET notes = 'x'"); err == nil {
+		t.Error("backup should predate the 'notes' column added by the migration")
+	}
+
+	// User data survived the migration.
+	var name string
+	if err := d.QueryRow("SELECT name FROM products WHERE id = 'p1'").Scan(&name); err != nil {
+		t.Fatalf("read preserved product: %v", err)
+	}
+	if name != "Preserve" {
+		t.Errorf("product name = %q, want %q", name, "Preserve")
+	}
+
+	// New column from the synthetic migration is usable.
+	if _, err := d.Exec("UPDATE products SET notes = 'after' WHERE id = 'p1'"); err != nil {
+		t.Errorf("write new column: %v", err)
+	}
+
+	assertUserVersion(t, d, schemaVersion())
+}
+
+// TestNew_NoBackupOnFreshInstall verifies the factory does not create
+// a backup file when there is no prior data to lose.
+func TestNew_NoBackupOnFreshInstall(t *testing.T) {
+	dir := t.TempDir()
+	dbFile := filepath.Join(dir, "skycap.db")
+
+	d, _, err := New(Config{Backend: BackendSQLite, Path: dbFile})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer d.Close()
+
+	backupDir := filepath.Join(dir, "backups")
+	if _, err := os.Stat(backupDir); !os.IsNotExist(err) {
+		t.Errorf("backups dir should not exist on fresh install, got err=%v", err)
+	}
+}
+
+// TestNew_NoBackupWhenAlreadyAtTarget verifies the factory does not
+// create a backup when the database is already at schemaVersion (no
+// migration will run, so there is no risk to mitigate).
+func TestNew_NoBackupWhenAlreadyAtTarget(t *testing.T) {
+	dir := t.TempDir()
+	dbFile := filepath.Join(dir, "skycap.db")
+
+	d1, _, err := New(Config{Backend: BackendSQLite, Path: dbFile})
+	if err != nil {
+		t.Fatalf("first New: %v", err)
+	}
+	if err := d1.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// Second open with no schema changes pending.
+	d2, _, err := New(Config{Backend: BackendSQLite, Path: dbFile})
+	if err != nil {
+		t.Fatalf("second New: %v", err)
+	}
+	defer d2.Close()
+
+	backupDir := filepath.Join(dir, "backups")
+	if _, err := os.Stat(backupDir); !os.IsNotExist(err) {
+		t.Errorf("backups dir should not exist when DB is already at target version, got err=%v", err)
+	}
 }

@@ -209,6 +209,22 @@ Skycap stores its database and runtime state in the XDG data directory:
 The database (`skycap.db`) and session context (`context.json`) are
 stored here. The schema is migrated automatically on startup.
 
+### Backups
+
+Before applying a pending schema migration to an existing database,
+Skycap writes a consistent snapshot to `backups/skycap.db.v<N>.bak` under
+the data directory, where `<N>` is the schema version before the
+migration. This is your rollback target if a migration goes wrong or you
+need to return to an older Skycap. Fresh installs and already-current
+databases are not backed up.
+
+Snapshots use the same backend as the live database, so under the
+SQLCipher backend they are encrypted with the same key and need it to be
+read. Filenames are keyed by version, so the set is bounded by the number
+of schema versions a database has passed through; Skycap does not prune
+them automatically, so remove old `.bak` files yourself once you no
+longer need them.
+
 ### Encryption at rest
 
 By default Skycap stores its database with **SQLCipher** (AES-256-CBC, HMAC-SHA512). The encryption key is generated on first run and stored in your OS keychain (macOS Keychain, Linux libsecret / Secret Service, or Windows Credential Manager) under the service name `skycap` and account `db-encryption-key`. No passphrase prompt is required (the keychain unlocks it transparently) and the key never touches disk outside the keychain.

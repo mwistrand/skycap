@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -35,36 +36,176 @@ func TestMigrate(t *testing.T) {
 	}
 
 	assertTablesExist(t, db)
-	assertUserVersion(t, db, schemaVersion)
+	assertUserVersion(t, db, schemaVersion())
 }
 
-func TestMigrateDropsStaleSchema(t *testing.T) {
+// TestMigrate_RefusesLegacyBelowBaseline guards against silently
+// rebuilding a database produced by a pre-baseline skycap. The new
+// migration path is non-destructive; a legacy file must be handled
+// by the user (back up + remove), not wiped.
+func TestMigrate_RefusesLegacyBelowBaseline(t *testing.T) {
+	if migrations[0].Version <= 1 {
+		t.Skip("no pre-baseline version exists to simulate")
+	}
+
 	db, err := OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatalf("OpenSQLite failed: %v", err)
 	}
 	defer db.Close()
 
-	// Simulate a stale database: create a products table without the slug
-	// column, as if from an older schema revision.
-	if _, err := db.Exec("CREATE TABLE products (id TEXT PRIMARY KEY, name TEXT NOT NULL)"); err != nil {
-		t.Fatalf("setup stale table: %v", err)
+	if _, err := db.Exec("PRAGMA user_version = 1"); err != nil {
+		t.Fatalf("seed user_version: %v", err)
 	}
-	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion-1)); err != nil {
-		t.Fatalf("set old version: %v", err)
+
+	err = Migrate(db)
+	if err == nil {
+		t.Fatal("expected error for pre-baseline schema, got nil")
 	}
+	if !strings.Contains(err.Error(), "back up") {
+		t.Errorf("error should guide user to back up and remove the file, got: %v", err)
+	}
+}
+
+// TestMigrate_RefusesFutureVersion guards against an older skycap
+// silently downgrading or corrupting a database written by a newer
+// binary.
+func TestMigrate_RefusesFutureVersion(t *testing.T) {
+	db, err := OpenSQLite(":memory:")
+	if err != nil {
+		t.Fatalf("OpenSQLite failed: %v", err)
+	}
+	defer db.Close()
+
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion()+1)); err != nil {
+		t.Fatalf("seed user_version: %v", err)
+	}
+
+	err = Migrate(db)
+	if err == nil {
+		t.Fatal("expected error for newer schema, got nil")
+	}
+	if !strings.Contains(err.Error(), "upgrade skycap") {
+		t.Errorf("error should suggest upgrading skycap, got: %v", err)
+	}
+}
+
+// TestMigrate_PreservesDataAcrossSteps swaps in a synthetic extra
+// migration to verify the framework applies pending steps in order
+// while preserving previously stored rows. This is the regression test
+// for the old destructive path, where Migrate dropped and recreated
+// every table on any version mismatch.
+func TestMigrate_PreservesDataAcrossSteps(t *testing.T) {
+	db, err := OpenSQLite(":memory:")
+	if err != nil {
+		t.Fatalf("OpenSQLite failed: %v", err)
+	}
+	defer db.Close()
 
 	if err := Migrate(db); err != nil {
-		t.Fatalf("Migrate over stale schema failed: %v", err)
+		t.Fatalf("baseline Migrate failed: %v", err)
 	}
 
-	assertTablesExist(t, db)
-	assertUserVersion(t, db, schemaVersion)
+	if _, err := db.Exec(
+		"INSERT INTO products (id, slug, name) VALUES (?, ?, ?)",
+		"p1", "test", "Test",
+	); err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
 
-	// Verify the recreated products table has the slug column.
-	_, err = db.Exec("INSERT INTO products (id, slug, name) VALUES ('p1', 'test', 'Test')")
+	// Append a synthetic migration that adds a nullable column. This is
+	// the canonical shape of a forward-only, non-destructive change.
+	syntheticVersion := schemaVersion() + 1
+	orig := migrations
+	migrations = append([]Migration{}, migrations...)
+	migrations = append(migrations, Migration{
+		Version: syntheticVersion,
+		Up: func(tx *sql.Tx) error {
+			_, err := tx.Exec("ALTER TABLE products ADD COLUMN notes TEXT")
+			return err
+		},
+	})
+	t.Cleanup(func() { migrations = orig })
+
+	// Re-run with the new migration appended. schemaVersion() now
+	// reports the synthetic version, so Migrate applies the new step.
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrate with synthetic step failed: %v", err)
+	}
+
+	// Data survived.
+	var name string
+	if err := db.QueryRow("SELECT name FROM products WHERE id = 'p1'").Scan(&name); err != nil {
+		t.Fatalf("read seeded product: %v", err)
+	}
+	if name != "Test" {
+		t.Errorf("product name = %q, want %q", name, "Test")
+	}
+
+	// New column is usable.
+	if _, err := db.Exec("UPDATE products SET notes = 'after-migration' WHERE id = 'p1'"); err != nil {
+		t.Errorf("write new column: %v", err)
+	}
+
+	assertUserVersion(t, db, syntheticVersion)
+}
+
+// TestMigrate_FailingUpRollsBack verifies the atomicity guarantee: when
+// a pending step's Up fails, earlier steps stay committed, the failing
+// step leaves no partial schema change, and user_version reflects the
+// last step that succeeded.
+func TestMigrate_FailingUpRollsBack(t *testing.T) {
+	db, err := OpenSQLite(":memory:")
 	if err != nil {
-		t.Fatalf("insert into recreated products table failed: %v", err)
+		t.Fatalf("OpenSQLite failed: %v", err)
+	}
+	defer db.Close()
+
+	if err := Migrate(db); err != nil {
+		t.Fatalf("baseline Migrate failed: %v", err)
+	}
+
+	base := schemaVersion()
+	orig := migrations
+	migrations = append([]Migration{}, migrations...)
+	// First synthetic step succeeds.
+	migrations = append(migrations, Migration{
+		Version: base + 1,
+		Up: func(tx *sql.Tx) error {
+			_, err := tx.Exec("ALTER TABLE products ADD COLUMN step_one TEXT")
+			return err
+		},
+	})
+	// Second step makes a schema change then fails; the change must not
+	// survive the rollback.
+	migrations = append(migrations, Migration{
+		Version: base + 2,
+		Up: func(tx *sql.Tx) error {
+			if _, err := tx.Exec("ALTER TABLE products ADD COLUMN step_two TEXT"); err != nil {
+				return err
+			}
+			return fmt.Errorf("synthetic failure")
+		},
+	})
+	t.Cleanup(func() { migrations = orig })
+
+	err = Migrate(db)
+	if err == nil {
+		t.Fatal("expected Migrate to fail on the second step, got nil")
+	}
+	if !strings.Contains(err.Error(), "synthetic failure") {
+		t.Errorf("error should wrap the Up failure, got: %v", err)
+	}
+
+	// First step committed: its column and version are present.
+	if _, err := db.Exec("UPDATE products SET step_one = 'ok'"); err != nil {
+		t.Errorf("first step's column should exist after commit: %v", err)
+	}
+	assertUserVersion(t, db, base+1)
+
+	// Failing step rolled back: its column is absent.
+	if _, err := db.Exec("UPDATE products SET step_two = 'no'"); err == nil {
+		t.Error("second step's column should not exist after rollback")
 	}
 }
 

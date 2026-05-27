@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 )
 
 // Backend identifies which database driver the factory should open.
@@ -30,6 +32,12 @@ type Config struct {
 // New opens the database with the configured backend, runs migrations,
 // and returns the underlying *sql.DB and a Store. Callers must Close the
 // returned *sql.DB when done.
+//
+// Before applying any pending migration to an existing database, a
+// consistent snapshot is written to <dir>/backups/skycap.db.v<N>.bak
+// (where N is the pre-migration version). This gives users a recovery
+// path if a future migration corrupts data or if they need to roll back
+// to an older skycap.
 func New(cfg Config) (*sql.DB, Store, error) {
 	if cfg.Path == "" {
 		return nil, nil, errors.New("db: Path is required")
@@ -54,10 +62,62 @@ func New(cfg Config) (*sql.DB, Store, error) {
 		return nil, nil, err
 	}
 
+	if err := backupBeforeMigrate(d, cfg.Path); err != nil {
+		d.Close()
+		return nil, nil, fmt.Errorf("pre-migration backup: %w", err)
+	}
+
 	if err := Migrate(d); err != nil {
 		d.Close()
 		return nil, nil, fmt.Errorf("migrate: %w", err)
 	}
 
 	return d, NewSQLiteStore(d), nil
+}
+
+// backupBeforeMigrate snapshots the database before pending migrations
+// mutate it, writing to <dir>/backups/skycap.db.v<N>.bak where N is the
+// pre-migration version.
+//
+// It backs up only when Migrate will actually apply a step: a populated
+// database whose version is within the supported range and behind the
+// target. Fresh installs (user_version == 0), databases already at or
+// beyond the target, and below-baseline databases (which Migrate rejects
+// without touching) are skipped, as is :memory:.
+//
+// The snapshot is taken with VACUUM INTO, which reads a transactionally
+// consistent image of the live database into a single self-contained
+// file — no WAL/SHM sidecars to reconcile. For SQLCipher the image is
+// encrypted with the same key and readable with it. An existing backup
+// at the target path is left untouched, so a crash-and-retry never
+// overwrites the pristine pre-migration copy.
+func backupBeforeMigrate(d *sql.DB, path string) error {
+	if path == "" || path == ":memory:" {
+		return nil
+	}
+
+	current, err := readUserVersion(d)
+	if err != nil {
+		return err
+	}
+	if current < migrations[0].Version || current >= schemaVersion() {
+		return nil
+	}
+
+	backupDir := filepath.Join(filepath.Dir(path), "backups")
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+		return fmt.Errorf("create backup dir: %w", err)
+	}
+	backupPath := filepath.Join(backupDir, fmt.Sprintf("skycap.db.v%d.bak", current))
+
+	if _, err := os.Stat(backupPath); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("stat backup: %w", err)
+	}
+
+	if _, err := d.Exec("VACUUM INTO ?", backupPath); err != nil {
+		return fmt.Errorf("snapshot to %s: %w", backupPath, err)
+	}
+	return nil
 }
