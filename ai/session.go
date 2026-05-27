@@ -12,7 +12,6 @@ type ConversationSession struct {
 	SystemPrompt string
 	Messages     []Message
 	Tools        []ToolDefinition
-	TokensUsed   int
 }
 
 // NewIntakeSession creates a session configured for product or feature intake.

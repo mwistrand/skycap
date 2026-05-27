@@ -58,6 +58,49 @@ func TestParseCommand(t *testing.T) {
 	}
 }
 
+// TestSplitCommandArgs verifies quoted args survive tokenisation so
+// `/product new "Foo Bar"` produces a single Name argument instead of
+// leaking literal quote characters to handlers.
+func TestSplitCommandArgs(t *testing.T) {
+	tests := []struct {
+		input string
+		want  []string
+	}{
+		{`/product list`, []string{"/product", "list"}},
+		{`/product new "Foo Bar"`, []string{"/product", "new", "Foo Bar"}},
+		{`/feature new "Auth Flow" with-options`, []string{"/feature", "new", "Auth Flow", "with-options"}},
+		{`/generate deep-dive "edge cases"`, []string{"/generate", "deep-dive", "edge cases"}},
+		// Unterminated quote: take the rest as one arg rather than reject.
+		{`/x "still typing`, []string{"/x", "still typing"}},
+		// Tabs and runs of whitespace collapse outside quotes.
+		{"  /x\t\ta\t b", []string{"/x", "a", "b"}},
+		// An empty quoted token is preserved as an empty arg.
+		{`/x "" foo`, []string{"/x", "", "foo"}},
+		// Quotes glued to a word toggle quoting in place rather than split.
+		{`/x a"b c"d`, []string{"/x", "ab cd"}},
+		// Empty input.
+		{"", nil},
+	}
+	for _, tt := range tests {
+		got := splitCommandArgs(tt.input)
+		if !equalStringSlices(got, tt.want) {
+			t.Errorf("splitCommandArgs(%q) = %#v, want %#v", tt.input, got, tt.want)
+		}
+	}
+}
+
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func TestProductListEmpty(t *testing.T) {
 	app := newTestApp(t)
 

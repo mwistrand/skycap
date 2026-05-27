@@ -78,7 +78,9 @@ func resetAll(ctx context.Context, store db.Store) error {
 	removed := removeFiles(files)
 
 	// Clear persisted context since it may reference deleted data.
-	config.SaveContext(&config.AppContext{})
+	if err := config.SaveContext(&config.AppContext{}); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: clear context: %v\n", err)
+	}
 
 	fmt.Printf("Deleted all data.")
 	if removed > 0 {
@@ -113,7 +115,9 @@ func resetProduct(ctx context.Context, store db.Store, slug string) error {
 	// Clear context if the deleted product was the active one.
 	savedCtx, _ := config.ResolveContext()
 	if savedCtx != nil && savedCtx.ProductSlug == slug {
-		config.SaveContext(&config.AppContext{})
+		if err := config.SaveContext(&config.AppContext{}); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: clear context: %v\n", err)
+		}
 	}
 
 	fmt.Printf("Deleted product %q.", p.Name)
@@ -159,7 +163,9 @@ func resetFeature(ctx context.Context, store db.Store, productSlug, featureSlug 
 	if savedCtx != nil && savedCtx.FeatureSlug == featureSlug {
 		savedCtx.FeatureSlug = ""
 		savedCtx.SessionID = ""
-		config.SaveContext(savedCtx)
+		if err := config.SaveContext(savedCtx); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: clear feature from context: %v\n", err)
+		}
 	}
 
 	fmt.Printf("Deleted feature %q.", f.Name)

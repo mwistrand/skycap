@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
-	"strings"
 	"time"
 )
 
@@ -122,7 +121,7 @@ func relayWithMidStreamRetry(ctx context.Context, p Provider, req CompletionRequ
 				return
 			}
 
-			if chunk.Type == "error" && !committed && attempts < cfg.MaxAttempts && isRetryableStreamError(chunk.Error) {
+			if chunk.Type == "error" && !committed && attempts < cfg.MaxAttempts && isRetryableStreamError(chunk.ErrorType) {
 				newCh, newAttempts, err := dialWithBackoff(ctx, p, req, cfg, attempts)
 				attempts = newAttempts
 				if err != nil {
@@ -164,22 +163,16 @@ func sendOrCancel(ctx context.Context, out chan<- StreamChunk, chunk StreamChunk
 }
 
 // isRetryableStreamError reports whether a `Type:"error"` chunk's
-// message indicates a transient server condition. The chunk's Error
-// string is formatted as "<type>: <message>" by sse.go's error path,
-// so we match on the type prefix and stay conservative — unknown error
-// types are treated as terminal to avoid masking real failures with
-// silent retries.
-func isRetryableStreamError(msg string) bool {
-	retryablePrefixes := []string{
-		"overloaded_error:",
-		"rate_limit_error:",
-		"api_error:",
-		"internal_server_error:",
+// machine-readable type indicates a transient server condition. Matching
+// the structured type (not the human-readable message) keeps the retry
+// decision independent of how the message is formatted. Unknown types
+// are treated as terminal to avoid masking real failures with silent
+// retries.
+func isRetryableStreamError(errType string) bool {
+	switch errType {
+	case "overloaded_error", "rate_limit_error", "api_error", "internal_server_error":
+		return true
+	default:
+		return false
 	}
-	for _, prefix := range retryablePrefixes {
-		if strings.HasPrefix(msg, prefix) {
-			return true
-		}
-	}
-	return false
 }

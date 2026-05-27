@@ -895,7 +895,9 @@ func (a *App) ensureSession() {
 		if err == nil {
 			a.dbSession = dbSess
 			a.ctx.SessionID = dbSess.ID
-			config.SaveContext(a.ctx)
+			if saveErr := config.SaveContext(a.ctx); saveErr != nil {
+				a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: fmt.Sprintf("⚠ save context: %v", saveErr)})
+			}
 		}
 	}
 }

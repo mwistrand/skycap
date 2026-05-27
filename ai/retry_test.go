@@ -169,6 +169,59 @@ func TestRetryMidStreamRecoversBeforeCommit(t *testing.T) {
 	}
 }
 
+// TestRetryMidStreamRecoversOnTypeOnlyError verifies that a transient
+// error carrying only a "type" (no "message") still triggers a retry.
+// Classification keys on the structured ErrorType, so a missing message
+// must not change the decision.
+func TestRetryMidStreamRecoversOnTypeOnlyError(t *testing.T) {
+	var attempts atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		if n == 1 {
+			w.Write([]byte("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\n\n"))
+			return
+		}
+		w.Write([]byte("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"recovered\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
+	}))
+	defer server.Close()
+
+	client := NewClient("test-key", "")
+	client.baseURL = server.URL
+
+	cfg := RetryConfig{MaxAttempts: 3, BaseDelay: 5 * time.Millisecond}
+	ch, err := streamWithRetryGeneric(context.Background(), client, CompletionRequest{
+		MaxTokens: 100,
+		Messages:  []Message{{Role: "user", Content: "hi"}},
+	}, cfg)
+	if err != nil {
+		t.Fatalf("streamWithRetryGeneric: %v", err)
+	}
+
+	var text string
+	var sawError bool
+	for chunk := range ch {
+		switch chunk.Type {
+		case "content_block_delta":
+			text += chunk.Delta
+		case "error":
+			sawError = true
+		}
+	}
+
+	if sawError {
+		t.Error("message-less retryable error must not leak to the consumer once a retry succeeds")
+	}
+	if text != "recovered" {
+		t.Errorf("text = %q, want %q", text, "recovered")
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Errorf("attempts = %d, want 2", got)
+	}
+}
+
 // TestRetryMidStreamPassesThroughAfterCommit verifies that an error
 // arriving after content has been delivered is not retried — a
 // reconnect would produce contradictory or duplicated output that the

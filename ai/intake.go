@@ -57,39 +57,51 @@ func (d *IntakeData) MissingFields(isFeature bool) []string {
 	return missing
 }
 
-// MergeIntakeData merges non-empty fields from toolInput into existing data.
-// Field revision is intentional: the AI may update previously resolved fields
-// when the conversation evolves or contradicts an earlier answer.
+// MergeIntakeData merges fields from toolInput into existing data, using
+// JSON key presence (not string emptiness) as the "update this field"
+// signal. Decoding through pointer fields distinguishes three cases:
+//
+//   - key absent: no change to the existing value.
+//   - key present, non-empty string: revise.
+//   - key present, empty string: clear the previously resolved answer.
 func MergeIntakeData(existing *IntakeData, toolInput json.RawMessage) (*IntakeData, error) {
 	if existing == nil {
 		existing = &IntakeData{}
 	}
 
-	var incoming IntakeData
+	var incoming struct {
+		ProblemStatement   *string `json:"problem_statement"`
+		TargetUser         *string `json:"target_user"`
+		CoreJobs           *string `json:"core_jobs"`
+		OutOfScope         *string `json:"out_of_scope"`
+		SuccessMetrics     *string `json:"success_metrics"`
+		MotivatingScenario *string `json:"motivating_scenario"`
+		AcceptanceCriteria *string `json:"acceptance_criteria"`
+	}
 	if err := json.Unmarshal(toolInput, &incoming); err != nil {
 		return existing, err
 	}
 
-	if incoming.ProblemStatement != "" {
-		existing.ProblemStatement = incoming.ProblemStatement
+	if incoming.ProblemStatement != nil {
+		existing.ProblemStatement = *incoming.ProblemStatement
 	}
-	if incoming.TargetUser != "" {
-		existing.TargetUser = incoming.TargetUser
+	if incoming.TargetUser != nil {
+		existing.TargetUser = *incoming.TargetUser
 	}
-	if incoming.CoreJobs != "" {
-		existing.CoreJobs = incoming.CoreJobs
+	if incoming.CoreJobs != nil {
+		existing.CoreJobs = *incoming.CoreJobs
 	}
-	if incoming.OutOfScope != "" {
-		existing.OutOfScope = incoming.OutOfScope
+	if incoming.OutOfScope != nil {
+		existing.OutOfScope = *incoming.OutOfScope
 	}
-	if incoming.SuccessMetrics != "" {
-		existing.SuccessMetrics = incoming.SuccessMetrics
+	if incoming.SuccessMetrics != nil {
+		existing.SuccessMetrics = *incoming.SuccessMetrics
 	}
-	if incoming.MotivatingScenario != "" {
-		existing.MotivatingScenario = incoming.MotivatingScenario
+	if incoming.MotivatingScenario != nil {
+		existing.MotivatingScenario = *incoming.MotivatingScenario
 	}
-	if incoming.AcceptanceCriteria != "" {
-		existing.AcceptanceCriteria = incoming.AcceptanceCriteria
+	if incoming.AcceptanceCriteria != nil {
+		existing.AcceptanceCriteria = *incoming.AcceptanceCriteria
 	}
 
 	return existing, nil

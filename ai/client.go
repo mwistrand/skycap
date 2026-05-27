@@ -77,7 +77,8 @@ type StreamChunk struct {
 	ToolName     string // tool name for tool_use
 	ToolInput    string // JSON input for tool_use
 	OutputTokens int    // from message_delta usage
-	Error        string // error message
+	Error        string // human-readable error message
+	ErrorType    string // machine-readable error type (e.g. "overloaded_error"), used for retry classification
 }
 
 // Complete sends a non-streaming request and returns the full response text.

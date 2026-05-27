@@ -104,6 +104,43 @@ func TestMergeIntakeDataFromNil(t *testing.T) {
 	}
 }
 
+// TestMergeIntakeData_ExplicitClear verifies that an empty string for a
+// key present in the payload retracts a previously resolved field rather
+// than being silently ignored.
+func TestMergeIntakeData_ExplicitClear(t *testing.T) {
+	existing := &IntakeData{ProblemStatement: "filled", TargetUser: "devs"}
+
+	merged, err := MergeIntakeData(existing, json.RawMessage(`{"problem_statement": ""}`))
+	if err != nil {
+		t.Fatalf("MergeIntakeData: %v", err)
+	}
+
+	if merged.ProblemStatement != "" {
+		t.Errorf("ProblemStatement should have been cleared, got %q", merged.ProblemStatement)
+	}
+	if merged.TargetUser != "devs" {
+		t.Errorf("TargetUser was untouched key, should remain %q, got %q", "devs", merged.TargetUser)
+	}
+}
+
+// TestMergeIntakeData_AbsentKeyLeavesValue verifies that not including
+// a key is still a no-op — only an explicit empty-string clears.
+func TestMergeIntakeData_AbsentKeyLeavesValue(t *testing.T) {
+	existing := &IntakeData{ProblemStatement: "filled"}
+
+	merged, err := MergeIntakeData(existing, json.RawMessage(`{"target_user": "devs"}`))
+	if err != nil {
+		t.Fatalf("MergeIntakeData: %v", err)
+	}
+
+	if merged.ProblemStatement != "filled" {
+		t.Errorf("ProblemStatement should be untouched, got %q", merged.ProblemStatement)
+	}
+	if merged.TargetUser != "devs" {
+		t.Errorf("TargetUser = %q, want %q", merged.TargetUser, "devs")
+	}
+}
+
 func TestMergeIntakeDataInvalidJSON(t *testing.T) {
 	existing := &IntakeData{ProblemStatement: "keep this"}
 

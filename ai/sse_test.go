@@ -123,3 +123,22 @@ func TestSSEError(t *testing.T) {
 		t.Error("expected error chunk")
 	}
 }
+
+func TestFormatErrorEvent(t *testing.T) {
+	tests := []struct {
+		name   string
+		errObj map[string]any
+		want   string
+	}{
+		{"both present", map[string]any{"type": "overloaded_error", "message": "server busy"}, "overloaded_error: server busy"},
+		{"type only", map[string]any{"type": "overloaded_error"}, "overloaded_error"},
+		{"message only", map[string]any{"message": "server busy"}, "server busy"},
+		{"both absent", map[string]any{}, "unknown error"},
+		{"nil error object", nil, "unknown error"},
+	}
+	for _, tt := range tests {
+		if got := formatErrorEvent(tt.errObj); got != tt.want {
+			t.Errorf("%s: formatErrorEvent = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}

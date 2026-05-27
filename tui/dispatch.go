@@ -44,12 +44,52 @@ func (a *App) tryDispatchCommand(input string) (*CommandResult, bool) {
 		return nil, false
 	}
 
-	parts := strings.Fields(input)
+	parts := splitCommandArgs(input)
+	if len(parts) == 0 {
+		return nil, false
+	}
 	cmdName := strings.TrimPrefix(parts[0], "/")
 	args := parts[1:]
 
 	result := a.dispatchCommand(cmdName, args)
 	return result, true
+}
+
+// splitCommandArgs tokenises a slash-command line preserving
+// double-quoted strings as a single argument. `/product new "Foo Bar"`
+// becomes ["/product", "new", "Foo Bar"] rather than four tokens with
+// the literal `"` glued onto the boundary tokens (which strings.Fields
+// would do). A trailing unterminated quote is treated as opening the
+// rest of the line — friendlier than rejecting input mid-type. There is
+// no escape syntax, so a literal `"` cannot appear inside an argument.
+func splitCommandArgs(input string) []string {
+	var (
+		out    []string
+		cur    strings.Builder
+		inQ    bool
+		hasCur bool
+	)
+	flush := func() {
+		if hasCur {
+			out = append(out, cur.String())
+			cur.Reset()
+			hasCur = false
+		}
+	}
+	for _, r := range input {
+		switch {
+		case r == '"':
+			inQ = !inQ
+			hasCur = true // mark even an empty "" as a token
+		case !inQ && (r == ' ' || r == '\t'):
+			flush()
+		default:
+			cur.WriteRune(r)
+			hasCur = true
+		}
+	}
+	flush()
+	return out
 }
 
 // dispatchCommand routes a parsed command to the appropriate handler.
@@ -382,6 +422,9 @@ func (a *App) handleProductNew(ctx context.Context, args []string) *CommandResul
 	name := strings.Join(args[1:], " ")
 
 	slug := config.Slugify(name)
+	if slug == "" {
+		return &CommandResult{Err: fmt.Errorf("product name must contain at least one letter or digit")}
+	}
 	p, err := a.store.CreateProduct(ctx, slug, name, "")
 	if err != nil {
 		return &CommandResult{Err: fmt.Errorf("create product: %w", err)}
@@ -416,6 +459,9 @@ func (a *App) handleFeatureNew(ctx context.Context, args []string, p *db.Product
 
 	name := strings.Join(args[1:], " ")
 	slug := config.Slugify(name)
+	if slug == "" {
+		return &CommandResult{Err: fmt.Errorf("feature name must contain at least one letter or digit")}
+	}
 
 	f, err := a.store.CreateFeature(ctx, p.ID, slug, name, "")
 	if err != nil {
@@ -760,7 +806,9 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 		}
 		a.dbSession = dbSess
 		a.ctx.SessionID = dbSess.ID
-		config.SaveContext(a.ctx)
+		if err := config.SaveContext(a.ctx); err != nil {
+			return &CommandResult{Err: fmt.Errorf("save context: %w", err)}
+		}
 
 		return sysMsg("Session started. Tell me about what you're building.")
 
@@ -998,7 +1046,9 @@ func (a *App) handleSessionDelete(ctx context.Context, args []string, p *db.Prod
 		a.session = nil
 		a.dbSession = nil
 		a.ctx.SessionID = ""
-		config.SaveContext(a.ctx)
+		if err := config.SaveContext(a.ctx); err != nil {
+			return &CommandResult{Err: fmt.Errorf("save context: %w", err)}
+		}
 	}
 
 	label := ss.Purpose
@@ -1489,7 +1539,9 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 		a.chatView.SetFeatureMode(false)
 		a.hintBar.SetFeatureMode(false)
 		a.refreshContextBarTag()
-		_ = config.SaveContext(a.ctx)
+		if err := config.SaveContext(a.ctx); err != nil {
+			a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: fmt.Sprintf("⚠ save context: %v", err)})
+		}
 	}
 
 	if result.SetFeature != nil {
@@ -1512,7 +1564,9 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 			a.hintBar.SetFeatureMode(true)
 		}
 		a.refreshContextBarTag()
-		_ = config.SaveContext(a.ctx)
+		if err := config.SaveContext(a.ctx); err != nil {
+			a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: fmt.Sprintf("⚠ save context: %v", err)})
+		}
 	}
 
 	return result.Cmd

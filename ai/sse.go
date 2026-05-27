@@ -2,7 +2,6 @@ package ai
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
@@ -112,15 +111,34 @@ func (p *SSEParser) Parse(line string) ([]StreamChunk, bool) {
 
 	case "error":
 		errObj, _ := event["error"].(map[string]any)
-		msg := "unknown error"
-		if errObj != nil {
-			msg = fmt.Sprintf("%v: %v", errObj["type"], errObj["message"])
-		}
-		chunks = append(chunks, StreamChunk{Type: "error", Error: msg})
+		errType, _ := errObj["type"].(string)
+		chunks = append(chunks, StreamChunk{Type: "error", Error: formatErrorEvent(errObj), ErrorType: errType})
 		return chunks, true
 
 	// Ignored event types: message_start, ping, etc.
 	}
 
 	return chunks, false
+}
+
+// formatErrorEvent renders an Anthropic error object into a
+// human-readable string. Either the type or the message may be missing
+// in a malformed or truncated event; keep whichever is present and drop
+// the absent one rather than emitting "<nil>".
+func formatErrorEvent(errObj map[string]any) string {
+	if errObj == nil {
+		return "unknown error"
+	}
+	typ, _ := errObj["type"].(string)
+	msg, _ := errObj["message"].(string)
+	switch {
+	case typ != "" && msg != "":
+		return typ + ": " + msg
+	case typ != "":
+		return typ
+	case msg != "":
+		return msg
+	default:
+		return "unknown error"
+	}
 }

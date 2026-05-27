@@ -61,10 +61,13 @@ func FindProjectConfig(startDir string) (*ProjectConfig, string, error) {
 }
 
 // WriteProjectConfig writes a .skycaprc file to the given directory.
+// Mode 0600 (not os.Create's 0644) because the file lives in the user's
+// project tree and may carry low-grade secrets such as Jira project keys
+// that shouldn't be group- or world-readable.
 func WriteProjectConfig(dir string, cfg *ProjectConfig) error {
 	path := filepath.Join(dir, skycaprcFile)
 
-	f, err := os.Create(path)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", path, err)
 	}
