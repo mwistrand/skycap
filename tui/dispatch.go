@@ -474,7 +474,8 @@ func (a *App) handleExportJira(ctx context.Context) *CommandResult {
 		return &CommandResult{Err: fmt.Errorf("Jira not configured. Set base_url, email, and api_token in config.toml under [integrations.jira]")}
 	}
 	jiraCfg := a.globalCfg.Integrations.Jira
-	if jiraCfg.Email == "" || jiraCfg.APIToken == "" {
+	jiraToken := a.globalCfg.ResolveJiraAPIToken()
+	if jiraCfg.Email == "" || jiraToken == "" {
 		return &CommandResult{Err: fmt.Errorf("Jira email and api_token required in config.toml under [integrations.jira]")}
 	}
 
@@ -527,7 +528,7 @@ func (a *App) handleExportJira(ctx context.Context) *CommandResult {
 		existingByIndex[ji.StoryIndex] = ji
 	}
 
-	jiraClient := NewJiraClient(jiraCfg.BaseURL, jiraCfg.Email, jiraCfg.APIToken)
+	jiraClient := NewJiraClient(jiraCfg.BaseURL, jiraCfg.Email, jiraToken)
 
 	var created, updated []string
 	var errors []string

@@ -101,17 +101,17 @@ func (c *GeminiClient) Validate(ctx context.Context) error {
 	return err
 }
 
-// ListModels fetches available models from the Gemini API.
-// The native Gemini REST API authenticates via a "key" query parameter
-// rather than a Bearer token.
+// ListModels fetches available models from the Gemini API. The native
+// REST endpoint accepts the API key either as a `key` query parameter
+// or in the `x-goog-api-key` header. We use the header form so the key
+// never appears in URLs that downstream tooling (proxies, request logs,
+// Go's own net/http error strings) treats as non-sensitive.
 func (c *GeminiClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	httpReq, err := http.NewRequestWithContext(ctx, "GET", c.modelsURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	q := httpReq.URL.Query()
-	q.Set("key", c.apiKey)
-	httpReq.URL.RawQuery = q.Encode()
+	httpReq.Header.Set("x-goog-api-key", c.apiKey)
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {

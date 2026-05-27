@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 )
@@ -21,6 +22,15 @@ type Migration struct {
 	// the framework and must not commit or roll back that transaction
 	// itself.
 	Up func(tx *sql.Tx) error
+	// DisableForeignKeys runs Up with PRAGMA foreign_keys = OFF set
+	// before BEGIN and restored after COMMIT. SQLite has no ALTER TABLE
+	// to change FK constraints, so the standard idiom — create new,
+	// copy, drop old, rename — would trip FK checks on intermediate
+	// dangling references unless enforcement is disabled. The pragma
+	// must be toggled outside any transaction (see SQLite docs §4.2),
+	// which is why this is a framework-level flag rather than something
+	// Up can do itself.
+	DisableForeignKeys bool
 }
 
 // migrations lists every schema migration in version order. The lowest
@@ -32,6 +42,11 @@ var migrations = []Migration{
 	{
 		Version: 2,
 		Up:      applyBaselineSchema,
+	},
+	{
+		Version:            3,
+		Up:                 applyCascadeForeignKeys,
+		DisableForeignKeys: true,
 	},
 }
 
@@ -117,7 +132,30 @@ func readUserVersion(db *sql.DB) (int, error) {
 }
 
 func applyMigration(db *sql.DB, m Migration) (err error) {
-	tx, err := db.Begin()
+	// PRAGMA foreign_keys is connection-scoped and a no-op inside a
+	// transaction, so the OFF/ON toggle must run on the same connection
+	// that owns the transaction. Pin one connection for the whole
+	// migration rather than trusting the pool to hand db.Begin the same
+	// connection that db.Exec("PRAGMA ...") just used.
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire connection: %w", err)
+	}
+	defer conn.Close()
+
+	if m.DisableForeignKeys {
+		if _, e := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); e != nil {
+			return fmt.Errorf("disable foreign keys: %w", e)
+		}
+		defer func() {
+			if _, e := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); e != nil && err == nil {
+				err = fmt.Errorf("re-enable foreign keys: %w", e)
+			}
+		}()
+	}
+
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
@@ -149,6 +187,106 @@ func applyBaselineSchema(tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// applyCascadeForeignKeys recreates every table whose FK declarations
+// need ON DELETE CASCADE so that `DELETE FROM products` (or features,
+// sessions, etc.) propagates by schema rather than by Go code in
+// db/delete.go. Defence in depth: today every delete path goes through
+// the curated helpers, but a future direct-SQL caller (e.g. an import
+// pathway that drops orphans) would silently violate the no-orphans
+// invariant without the schema-level guard.
+//
+// Runs with the framework's DisableForeignKeys flag so dropping a
+// referenced table mid-transaction doesn't trip FK checks on rows in
+// dependent tables that are about to be re-anchored by the rename.
+func applyCascadeForeignKeys(tx *sql.Tx) error {
+	for _, stmt := range cascadeFKStatements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("recreate table with CASCADE: %w\nstatement: %s", err, stmt)
+		}
+	}
+	return nil
+}
+
+// cascadeFKStatements: for each table that holds a FK column, create a
+// _new shadow with ON DELETE CASCADE, copy rows, drop the old, rename.
+// `products` has no outgoing FKs so it stays put. Order: parents before
+// children so that mid-transaction the column lists referenced by later
+// recreations are already the new ones — though defer/disable also
+// covers us if order were wrong.
+var cascadeFKStatements = []string{
+	// features → products
+	`CREATE TABLE features_new (
+		id              TEXT PRIMARY KEY,
+		product_id      TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+		slug            TEXT NOT NULL,
+		name            TEXT NOT NULL,
+		description     TEXT,
+		intake_data     TEXT,
+		intake_complete BOOLEAN NOT NULL DEFAULT 0,
+		created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(product_id, slug)
+	)`,
+	`INSERT INTO features_new SELECT * FROM features`,
+	`DROP TABLE features`,
+	`ALTER TABLE features_new RENAME TO features`,
+
+	// sessions → products, features
+	`CREATE TABLE sessions_new (
+		id          TEXT PRIMARY KEY,
+		product_id  TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+		feature_id  TEXT REFERENCES features(id) ON DELETE CASCADE,
+		purpose     TEXT NOT NULL DEFAULT 'intake',
+		started_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+		last_active DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`,
+	`INSERT INTO sessions_new SELECT * FROM sessions`,
+	`DROP TABLE sessions`,
+	`ALTER TABLE sessions_new RENAME TO sessions`,
+
+	// checkpoints → sessions
+	`CREATE TABLE checkpoints_new (
+		id          TEXT PRIMARY KEY,
+		session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+		note        TEXT,
+		messages    TEXT NOT NULL,
+		summary     TEXT,
+		created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`,
+	`INSERT INTO checkpoints_new SELECT * FROM checkpoints`,
+	`DROP TABLE checkpoints`,
+	`ALTER TABLE checkpoints_new RENAME TO checkpoints`,
+
+	// artifacts → products, features
+	`CREATE TABLE artifacts_new (
+		id           TEXT PRIMARY KEY,
+		product_id   TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+		feature_id   TEXT REFERENCES features(id) ON DELETE CASCADE,
+		type         TEXT NOT NULL,
+		title        TEXT NOT NULL,
+		file_path    TEXT NOT NULL,
+		generated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at   DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`,
+	`INSERT INTO artifacts_new SELECT * FROM artifacts`,
+	`DROP TABLE artifacts`,
+	`ALTER TABLE artifacts_new RENAME TO artifacts`,
+
+	// jira_issues → artifacts
+	`CREATE TABLE jira_issues_new (
+		id             TEXT PRIMARY KEY,
+		artifact_id    TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+		story_index    INTEGER NOT NULL,
+		jira_issue_key TEXT NOT NULL,
+		jira_issue_id  TEXT NOT NULL,
+		pushed_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+		last_synced    DATETIME
+	)`,
+	`INSERT INTO jira_issues_new SELECT * FROM jira_issues`,
+	`DROP TABLE jira_issues`,
+	`ALTER TABLE jira_issues_new RENAME TO jira_issues`,
 }
 
 // baselineStatements is the v2 schema applied to a fresh database. Do

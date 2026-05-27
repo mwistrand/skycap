@@ -42,6 +42,21 @@ func runTUI() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
+	// Migrate any plaintext provider keys lingering in config.toml to the
+	// OS keychain. Failures don't block startup: ResolveX falls back to
+	// the toml field, so the user keeps working (just not yet hardened)
+	// until keychain access is fixed — but we warn so the failure isn't
+	// silent.
+	migrated, err := globalCfg.MigrateSecrets()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not migrate all API keys to the OS keychain: %v\n", err)
+	}
+	if len(migrated) > 0 {
+		if err := globalCfg.Save(); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: keys moved to keychain but config could not be updated: %v\n", err)
+		}
+	}
+
 	database, store, err := openStore(globalCfg)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)

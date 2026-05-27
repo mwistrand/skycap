@@ -49,13 +49,19 @@ type App struct {
 	ready  bool
 }
 
-// NewApp creates the root TUI model.
+// NewApp creates the root TUI model. Returns *App so that pointer-
+// receiver methods (Init/Update/View and all the helpers) satisfy
+// tea.Model and so mutations within helpers operate on the live model
+// rather than a value-receiver copy. The value-receiver design Bubble
+// Tea documents in some examples works for tiny models but is fragile
+// once helpers fan out — a missing reassignment in any return path
+// silently drops state. Pointer-only is the safer default here.
 func NewApp(
 	appCtx *config.AppContext,
 	store db.Store,
 	globalCfg *config.GlobalConfig,
 	projectCfg *config.ProjectConfig,
-) App {
+) *App {
 	cb := NewContextBar()
 	chat := NewChatView(80, 20)
 	prompt := NewPromptInput()
@@ -100,7 +106,7 @@ func NewApp(
 		}
 	}
 
-	return App{
+	return &App{
 		ctx:            appCtx,
 		store:          store,
 		globalCfg:      globalCfg,
@@ -142,7 +148,7 @@ func (a *App) endStream() {
 }
 
 // Init returns a command to trigger model selection if no model is configured.
-func (a App) Init() tea.Cmd {
+func (a *App) Init() tea.Cmd {
 	if a.activeModel == "" && a.aiClient != nil {
 		return fetchModelsCmd(a.aiClient)
 	}
@@ -150,7 +156,7 @@ func (a App) Init() tea.Cmd {
 }
 
 // Update handles all messages.
-func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
@@ -300,7 +306,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // View renders the full TUI layout.
-func (a App) View() string {
+func (a *App) View() string {
 	w := a.width
 	h := a.height
 	bg := ColorBgMain
@@ -356,7 +362,7 @@ func (a App) View() string {
 }
 
 // handleModelsLoaded processes the result of an async model fetch.
-func (a App) handleModelsLoaded(msg ModelsLoadedMsg) (tea.Model, tea.Cmd) {
+func (a *App) handleModelsLoaded(msg ModelsLoadedMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		a.chatView.AddMessage(ChatMessage{
 			Role:    RoleSystem,
@@ -382,7 +388,7 @@ func (a App) handleModelsLoaded(msg ModelsLoadedMsg) (tea.Model, tea.Cmd) {
 }
 
 // handleModelSelected processes a model selection from the picker.
-func (a App) handleModelSelected(msg ModelSelectedMsg) (tea.Model, tea.Cmd) {
+func (a *App) handleModelSelected(msg ModelSelectedMsg) (tea.Model, tea.Cmd) {
 	a.modelPicker = nil
 	a.activeModel = msg.Model.ID
 	a.contextBar.SetModel(msg.Model.ID)
@@ -406,7 +412,7 @@ func (a *App) chatViewHeight() int {
 }
 
 // handleSubmit processes user input from the prompt.
-func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
+func (a *App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 	// Don't accept input while streaming.
 	if a.streaming {
 		return a, nil
@@ -502,7 +508,7 @@ func (a App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 }
 
 // handleStreamToken processes a chunk from the streaming AI response.
-func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
+func (a *App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 	if msg.Err != nil {
 		a.streaming = false
 		a.endStream()
@@ -614,7 +620,7 @@ func (a App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 }
 
 // handleToolUse processes a tool call from the AI during streaming.
-func (a App) handleToolUse(msg ToolUseMsg) (tea.Model, tea.Cmd) {
+func (a *App) handleToolUse(msg ToolUseMsg) (tea.Model, tea.Cmd) {
 	a.streamToolUsed = true
 	if msg.ToolName == "update_intake" {
 		if a.processIntakeToolUse(msg.ToolInput) {

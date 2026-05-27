@@ -249,9 +249,14 @@ func TestGeminiListModels(t *testing.T) {
 		if r.Method != "GET" {
 			t.Errorf("method = %q, want GET", r.Method)
 		}
-		// Gemini models endpoint uses API key as query parameter, not Bearer token.
-		if key := r.URL.Query().Get("key"); key != "test-key" {
-			t.Errorf("key = %q, want test-key", key)
+		// The API key must travel in the x-goog-api-key header rather
+		// than the URL query — query strings leak into proxy logs and
+		// http error strings.
+		if got := r.URL.Query().Get("key"); got != "" {
+			t.Errorf("query key must be empty (leaks to logs), got %q", got)
+		}
+		if got := r.Header.Get("x-goog-api-key"); got != "test-key" {
+			t.Errorf("x-goog-api-key header = %q, want test-key", got)
 		}
 
 		json.NewEncoder(w).Encode(map[string]any{

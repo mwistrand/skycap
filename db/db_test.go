@@ -209,6 +209,56 @@ func TestMigrate_FailingUpRollsBack(t *testing.T) {
 	}
 }
 
+// TestCascadeDeleteThroughFKs verifies schema-level cascade: deleting a
+// product must cascade through features, sessions, checkpoints, artifacts, and
+// jira_issues at the schema level, not just via the curated Go helpers
+// in db/delete.go. A future direct-SQL caller would otherwise silently
+// leave orphans.
+func TestCascadeDeleteThroughFKs(t *testing.T) {
+	d, err := OpenSQLite(":memory:")
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	defer d.Close()
+	if err := Migrate(d); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	// Seed a full hierarchy.
+	if _, err := d.Exec("INSERT INTO products (id, slug, name) VALUES ('p1', 'p', 'P')"); err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
+	if _, err := d.Exec("INSERT INTO features (id, product_id, slug, name) VALUES ('f1', 'p1', 'f', 'F')"); err != nil {
+		t.Fatalf("seed feature: %v", err)
+	}
+	if _, err := d.Exec("INSERT INTO sessions (id, product_id, feature_id) VALUES ('s1', 'p1', 'f1')"); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	if _, err := d.Exec("INSERT INTO checkpoints (id, session_id, messages) VALUES ('c1', 's1', '[]')"); err != nil {
+		t.Fatalf("seed checkpoint: %v", err)
+	}
+	if _, err := d.Exec("INSERT INTO artifacts (id, product_id, feature_id, type, title, file_path) VALUES ('a1', 'p1', 'f1', 'spec', 'T', '/tmp/x')"); err != nil {
+		t.Fatalf("seed artifact: %v", err)
+	}
+	if _, err := d.Exec("INSERT INTO jira_issues (id, artifact_id, story_index, jira_issue_key, jira_issue_id) VALUES ('j1', 'a1', 0, 'PROJ-1', '1')"); err != nil {
+		t.Fatalf("seed jira: %v", err)
+	}
+
+	if _, err := d.Exec("DELETE FROM products WHERE id = 'p1'"); err != nil {
+		t.Fatalf("delete product: %v", err)
+	}
+
+	for _, table := range []string{"features", "sessions", "checkpoints", "artifacts", "jira_issues"} {
+		var count int
+		if err := d.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count); err != nil {
+			t.Fatalf("count %s: %v", table, err)
+		}
+		if count != 0 {
+			t.Errorf("%s has %d orphan rows after CASCADE delete of products", table, count)
+		}
+	}
+}
+
 func TestForeignKeysEnabled(t *testing.T) {
 	db, err := OpenSQLite(":memory:")
 	if err != nil {

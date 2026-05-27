@@ -33,7 +33,7 @@ func newTestApp(t *testing.T) *App {
 	app.width = 80
 	app.height = 24
 	app.layout()
-	return &app
+	return app
 }
 
 func TestParseCommand(t *testing.T) {

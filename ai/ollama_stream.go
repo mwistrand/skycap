@@ -44,6 +44,7 @@ func (c *OllamaClient) Stream(ctx context.Context, req CompletionRequest) (<-cha
 
 		parser := NewOpenAISSEParser()
 		scanner := bufio.NewScanner(resp.Body)
+		scanner.Buffer(make([]byte, 0, 64<<10), maxSSELineSize)
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -60,6 +61,12 @@ func (c *OllamaClient) Stream(ctx context.Context, req CompletionRequest) (<-cha
 			}
 			if done {
 				return
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			select {
+			case ch <- StreamChunk{Type: "error", Error: fmt.Sprintf("stream read failed: %v", err)}:
+			case <-ctx.Done():
 			}
 		}
 	}()

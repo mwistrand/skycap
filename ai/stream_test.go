@@ -89,6 +89,61 @@ func TestStreamToolUse(t *testing.T) {
 	}
 }
 
+// TestStream_OversizedLineParses guards against silent stream
+// truncation. bufio.Scanner's default 64 KB token cap terminated the
+// stream on a single SSE line larger than that — a long input_json_delta
+// or a provider that batched content into one event — leaving the
+// consumer staring at an empty assistant message. The fix bumps the cap
+// to 4 MB.
+func TestStream_OversizedLineParses(t *testing.T) {
+	const payloadSize = 100 * 1024 // 100 KB, comfortably over the old 64 KB cap
+	payload := strings.Repeat("x", payloadSize)
+	body := fmt.Sprintf(
+		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"%s\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+		payload,
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		w.Write([]byte(body))
+	}))
+	defer server.Close()
+
+	client := NewClient("test-key", "test-model")
+	client.baseURL = server.URL
+
+	ch, err := client.Stream(context.Background(), CompletionRequest{
+		MaxTokens: 100,
+		Messages:  []Message{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+
+	var got string
+	var sawStop, sawError bool
+	for chunk := range ch {
+		switch chunk.Type {
+		case "content_block_delta":
+			got += chunk.Delta
+		case "message_stop":
+			sawStop = true
+		case "error":
+			sawError = true
+		}
+	}
+
+	if sawError {
+		t.Error("oversized line should parse, not surface as an error")
+	}
+	if !sawStop {
+		t.Error("expected message_stop after oversized line")
+	}
+	if len(got) != payloadSize {
+		t.Errorf("payload length = %d, want %d (line truncated?)", len(got), payloadSize)
+	}
+}
+
 func TestStreamServerError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(500)

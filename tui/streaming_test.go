@@ -166,7 +166,7 @@ func TestStreamReadyMsgErrorClearsStreaming(t *testing.T) {
 
 	msg := streamReadyMsg{Err: errors.New("overloaded")}
 	result, cmd := app.Update(msg)
-	updated := result.(App)
+	updated := result.(*App)
 
 	if updated.streaming {
 		t.Error("expected streaming = false after error")
@@ -187,7 +187,7 @@ func TestStreamReadyMsgSuccessSetsChannel(t *testing.T) {
 	ch := make(chan ai.StreamChunk, 1)
 	msg := streamReadyMsg{Ch: ch}
 	result, cmd := app.Update(msg)
-	updated := result.(App)
+	updated := result.(*App)
 
 	if updated.streamCh != ch {
 		t.Error("expected streamCh to be set")

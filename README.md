@@ -162,9 +162,25 @@ email = "you@example.com"
 api_token = "your-jira-api-token"
 ```
 
+#### API key storage
+
+Provider API keys (Anthropic, OpenAI, Gemini) and the Jira API token are
+stored in your OS keychain rather than in `config.toml`, under the service
+name `skycap-api`. On startup any plaintext keys still present in
+`config.toml` are migrated to the keychain and the plaintext fields are
+cleared, so the `api_key`/`api_token` examples above are only a one-time
+entry point — `skycap setup` writes straight to the keychain.
+
+Each key is resolved in this order: environment variable, then keychain,
+then the `config.toml` fallback. As with the database encryption key,
+Linux needs a running Secret Service implementation (see below); if the
+keychain is unreachable the plaintext fallback keeps Skycap working and a
+warning is printed.
+
 #### Environment variables
 
-These environment variables take precedence over config file values:
+These environment variables take precedence over both the keychain and
+config file values:
 
 | Variable | Description |
 |----------|-------------|

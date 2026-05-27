@@ -9,6 +9,14 @@ import (
 	"net/http"
 )
 
+// maxSSELineSize is the largest SSE line we accept from any provider.
+// The default bufio.Scanner cap is 64 KB, which is smaller than a long
+// input_json_delta or a provider that batches content into a single
+// SSE event — exceeding 64 KB silently truncates the stream. 4 MB is
+// well above any expected single-event payload while still bounding
+// the memory a hostile or buggy server can force us to allocate.
+const maxSSELineSize = 4 << 20
+
 // Stream sends a streaming request and returns a channel of parsed chunks.
 // The channel is closed when the stream ends or the context is cancelled.
 func (c *Client) Stream(ctx context.Context, req CompletionRequest) (<-chan StreamChunk, error) {
@@ -45,6 +53,7 @@ func (c *Client) Stream(ctx context.Context, req CompletionRequest) (<-chan Stre
 
 		parser := NewSSEParser()
 		scanner := bufio.NewScanner(resp.Body)
+		scanner.Buffer(make([]byte, 0, 64<<10), maxSSELineSize)
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -61,6 +70,14 @@ func (c *Client) Stream(ctx context.Context, req CompletionRequest) (<-chan Stre
 			}
 			if done {
 				return
+			}
+		}
+		// Surface a non-EOF read error so the user sees why their
+		// stream ended instead of an empty assistant message.
+		if err := scanner.Err(); err != nil {
+			select {
+			case ch <- StreamChunk{Type: "error", Error: fmt.Sprintf("stream read failed: %v", err)}:
+			case <-ctx.Done():
 			}
 		}
 	}()

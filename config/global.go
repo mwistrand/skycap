@@ -30,15 +30,19 @@ type StorageConfig struct {
 	Backend string `toml:"backend"`
 }
 
-// AnthropicConfig holds Anthropic API credentials.
+// AnthropicConfig holds Anthropic API credentials. APIKey is a legacy
+// on-disk fallback only — new keys live in the OS keychain via
+// WriteSecret. omitempty so cleared values disappear from the file
+// after migration rather than lingering as `api_key = ""`.
 type AnthropicConfig struct {
-	APIKey string `toml:"api_key"`
+	APIKey string `toml:"api_key,omitempty"`
 	Model  string `toml:"model,omitempty"`
 }
 
-// OpenAIConfig holds OpenAI API credentials.
+// OpenAIConfig holds OpenAI API credentials. See AnthropicConfig for the
+// keychain migration policy on APIKey.
 type OpenAIConfig struct {
-	APIKey string `toml:"api_key"`
+	APIKey string `toml:"api_key,omitempty"`
 	Model  string `toml:"model,omitempty"`
 }
 
@@ -49,9 +53,10 @@ type DefaultsConfig struct {
 	OutputDir string `toml:"output_dir"`
 }
 
-// GeminiConfig holds Google Gemini API credentials.
+// GeminiConfig holds Google Gemini API credentials. See AnthropicConfig
+// for the keychain migration policy on APIKey.
 type GeminiConfig struct {
-	APIKey string `toml:"api_key"`
+	APIKey string `toml:"api_key,omitempty"`
 	Model  string `toml:"model,omitempty"`
 }
 
@@ -66,10 +71,11 @@ type IntegrationsConfig struct {
 	Jira JiraConfig `toml:"jira"`
 }
 
-// JiraConfig holds Jira API credentials.
+// JiraConfig holds Jira API credentials. APIToken is a legacy on-disk
+// fallback only — new tokens live in the OS keychain.
 type JiraConfig struct {
 	BaseURL  string `toml:"base_url"`
-	APIToken string `toml:"api_token"`
+	APIToken string `toml:"api_token,omitempty"`
 	Email    string `toml:"email"`
 }
 
@@ -187,31 +193,109 @@ func (c *GlobalConfig) ResolveProvider() string {
 	return "anthropic"
 }
 
-// ResolveAPIKey returns the Anthropic API key, preferring the environment variable
-// SKYCAP_ANTHROPIC_API_KEY over the config file value.
+// ResolveAPIKey returns the Anthropic API key. Resolution order is
+// env var → OS keychain → config.toml. The keychain check guards
+// against a config.toml that may have been wiped by MigrateSecrets but
+// also keeps Skycap working immediately after an in-place upgrade.
 func (c *GlobalConfig) ResolveAPIKey() string {
 	if key := os.Getenv("SKYCAP_ANTHROPIC_API_KEY"); key != "" {
+		return key
+	}
+	if key, _ := ReadSecret("anthropic"); key != "" {
 		return key
 	}
 	return c.Anthropic.APIKey
 }
 
-// ResolveOpenAIAPIKey returns the OpenAI API key, preferring the environment variable
-// SKYCAP_OPENAI_API_KEY over the config file value.
+// ResolveOpenAIAPIKey returns the OpenAI API key (env → keychain → toml).
 func (c *GlobalConfig) ResolveOpenAIAPIKey() string {
 	if key := os.Getenv("SKYCAP_OPENAI_API_KEY"); key != "" {
+		return key
+	}
+	if key, _ := ReadSecret("openai"); key != "" {
 		return key
 	}
 	return c.OpenAI.APIKey
 }
 
-// ResolveGeminiAPIKey returns the Gemini API key, preferring the environment variable
-// SKYCAP_GEMINI_API_KEY over the config file value.
+// ResolveGeminiAPIKey returns the Gemini API key (env → keychain → toml).
 func (c *GlobalConfig) ResolveGeminiAPIKey() string {
 	if key := os.Getenv("SKYCAP_GEMINI_API_KEY"); key != "" {
 		return key
 	}
+	if key, _ := ReadSecret("gemini"); key != "" {
+		return key
+	}
 	return c.Gemini.APIKey
+}
+
+// ResolveJiraAPIToken returns the Jira API token, preferring the OS
+// keychain over the legacy on-disk config.
+func (c *GlobalConfig) ResolveJiraAPIToken() string {
+	if tok, _ := ReadSecret("jira"); tok != "" {
+		return tok
+	}
+	return c.Integrations.Jira.APIToken
+}
+
+// MigrateSecrets moves any plaintext provider/integration keys still
+// living in config.toml into the OS keychain, then clears those fields
+// so the next Save persists the cleared state. Safe to call on every
+// startup: providers that already have a keychain entry are left alone,
+// and keychain failures leave the toml fallback in place (Skycap stays
+// functional, just not yet hardened).
+//
+// Returns the list of providers whose plaintext key was cleared from
+// config.toml — whether freshly moved to the keychain or already present
+// there — so the caller knows the config changed and must be saved.
+// Also returns any keychain error encountered. Migration stops at the
+// first error for the affected provider but continues with the others,
+// so a transient libsecret hiccup doesn't strand multiple keys.
+func (c *GlobalConfig) MigrateSecrets() ([]string, error) {
+	type entry struct {
+		provider string
+		current  string
+		clear    func()
+	}
+	entries := []entry{
+		{"anthropic", c.Anthropic.APIKey, func() { c.Anthropic.APIKey = "" }},
+		{"openai", c.OpenAI.APIKey, func() { c.OpenAI.APIKey = "" }},
+		{"gemini", c.Gemini.APIKey, func() { c.Gemini.APIKey = "" }},
+		{"jira", c.Integrations.Jira.APIToken, func() { c.Integrations.Jira.APIToken = "" }},
+	}
+
+	var migrated []string
+	var firstErr error
+	for _, e := range entries {
+		if e.current == "" {
+			continue
+		}
+		existing, err := ReadSecret(e.provider)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: read existing secret: %w", e.provider, err)
+			}
+			continue
+		}
+		if existing != "" {
+			// Keychain already has a key; assume it is authoritative
+			// and clear the (now-redundant) plaintext copy. Report it
+			// so the caller persists the cleared state to disk.
+			e.clear()
+			migrated = append(migrated, e.provider)
+			continue
+		}
+		if err := WriteSecret(e.provider, e.current); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: store secret: %w", e.provider, err)
+			}
+			continue
+		}
+		e.clear()
+		migrated = append(migrated, e.provider)
+	}
+
+	return migrated, firstErr
 }
 
 // SupportedProviders returns the list of all supported provider names.

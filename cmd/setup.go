@@ -2,10 +2,13 @@ package cmd
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/mwistrand/skycap/ai"
 	"github.com/mwistrand/skycap/config"
 	"github.com/spf13/cobra"
@@ -50,13 +53,13 @@ func runSetup(cmd *cobra.Command, args []string) error {
 	// API key / connection settings based on provider.
 	switch provider {
 	case "openai":
-		promptAPIKey(reader, "OpenAI", cfg.OpenAI.APIKey, func(key string) {
-			cfg.OpenAI.APIKey = key
-		})
+		if err := promptAndStoreSecret(reader, "OpenAI", "openai", cfg.ResolveOpenAIAPIKey()); err != nil {
+			return err
+		}
 	case "gemini":
-		promptAPIKey(reader, "Gemini", cfg.Gemini.APIKey, func(key string) {
-			cfg.Gemini.APIKey = key
-		})
+		if err := promptAndStoreSecret(reader, "Gemini", "gemini", cfg.ResolveGeminiAPIKey()); err != nil {
+			return err
+		}
 	case "ollama":
 		currentURL := cfg.Ollama.BaseURL
 		if currentURL == "" {
@@ -71,9 +74,17 @@ func runSetup(cmd *cobra.Command, args []string) error {
 			}
 		}
 	default:
-		promptAPIKey(reader, "Anthropic", cfg.Anthropic.APIKey, func(key string) {
-			cfg.Anthropic.APIKey = key
-		})
+		if err := promptAndStoreSecret(reader, "Anthropic", "anthropic", cfg.ResolveAPIKey()); err != nil {
+			return err
+		}
+	}
+
+	// Any plaintext keys still lingering in config.toml get moved to
+	// the keychain too. Best-effort: a keychain failure leaves the
+	// existing toml fallback in place rather than wedging setup, but we
+	// warn so the failure isn't silent.
+	if _, err := cfg.MigrateSecrets(); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not migrate all API keys to the OS keychain: %v\n", err)
 	}
 
 	// Model.
@@ -110,22 +121,58 @@ func runSetup(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func promptAPIKey(reader *bufio.Reader, name, current string, set func(string)) {
+// promptAndStoreSecret prompts for a secret with terminal echo
+// disabled and stores the entered value in the OS keychain. A masked
+// preview of any existing key is shown so the user can confirm whether
+// they need to enter a new one; pressing Enter without input keeps the
+// existing key.
+func promptAndStoreSecret(reader *bufio.Reader, displayName, provider, current string) error {
 	if current != "" && len(current) > 11 {
 		masked := current[:7] + "..." + current[len(current)-4:]
-		fmt.Printf("%s API key [%s]: ", name, masked)
+		fmt.Printf("%s API key [%s, press Enter to keep]: ", displayName, masked)
 	} else if current != "" {
-		fmt.Printf("%s API key [****]: ", name)
+		fmt.Printf("%s API key [****, press Enter to keep]: ", displayName)
 	} else {
-		fmt.Printf("%s API key: ", name)
+		fmt.Printf("%s API key: ", displayName)
 	}
 
-	line, err := reader.ReadString('\n')
+	value, err := readSecretFromTerminal(reader)
 	if err != nil {
-		return
+		return fmt.Errorf("read API key: %w", err)
 	}
-	line = strings.TrimSpace(line)
-	if line != "" {
-		set(line)
+	// Newline after echo-off input so the next prompt isn't glued to
+	// the same line.
+	fmt.Println()
+
+	if value == "" {
+		return nil // keep existing
 	}
+
+	if err := config.WriteSecret(provider, value); err != nil {
+		return fmt.Errorf("store API key in keychain: %w", err)
+	}
+	return nil
+}
+
+// readSecretFromTerminal reads a single line with echo disabled. Falls
+// back to a plain read from the shared reader (with a warning) when
+// stdin is not a terminal — pipes/non-interactive runs can't toggle
+// echo, and failing here would break scripted setup. The fallback uses
+// the caller's reader rather than a fresh one so it picks up any bytes
+// already buffered from earlier prompts on the same stdin.
+func readSecretFromTerminal(reader *bufio.Reader) (string, error) {
+	fd := os.Stdin.Fd()
+	if !term.IsTerminal(fd) {
+		fmt.Fprintln(os.Stderr, "warning: stdin is not a terminal; API key will be visible in input.")
+		line, err := reader.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+		return strings.TrimSpace(line), nil
+	}
+	raw, err := term.ReadPassword(fd)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(raw)), nil
 }
