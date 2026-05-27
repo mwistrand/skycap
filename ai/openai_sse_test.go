@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"fmt"
 	"testing"
 )
 
@@ -100,6 +101,34 @@ func TestOpenAISSEParserToolCallFlushedOnDone(t *testing.T) {
 	}
 	if toolChunks[0].ToolName != "my_tool" {
 		t.Errorf("tool name = %q, want my_tool", toolChunks[0].ToolName)
+	}
+}
+
+// TestOpenAISSEParserToolCallsOrderedByIndex feeds tool-call deltas in
+// scrambled index order and asserts they flush in ascending index order.
+// Without the explicit sort the order tracks Go's randomized map
+// iteration, so this guards the deterministic-ordering contract.
+func TestOpenAISSEParserToolCallsOrderedByIndex(t *testing.T) {
+	parser := NewOpenAISSEParser()
+
+	// Insertion order 3, 0, 4, 1, 2 — distinct from the sorted result.
+	for _, idx := range []int{3, 0, 4, 1, 2} {
+		parser.Parse(fmt.Sprintf(
+			`data: {"choices":[{"delta":{"tool_calls":[{"index":%d,"id":"call_%d","function":{"name":"tool_%d","arguments":"{}"}}]},"finish_reason":null}]}`,
+			idx, idx, idx,
+		))
+	}
+
+	chunks, _ := parser.Parse(`data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`)
+
+	if len(chunks) != 5 {
+		t.Fatalf("chunks = %d, want 5", len(chunks))
+	}
+	for i, c := range chunks {
+		want := fmt.Sprintf("tool_%d", i)
+		if c.Type != "tool_use" || c.ToolName != want {
+			t.Errorf("chunk[%d] = {%q, %q}, want tool_use %q", i, c.Type, c.ToolName, want)
+		}
 	}
 }
 

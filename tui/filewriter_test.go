@@ -100,6 +100,30 @@ func TestWriteArtifactCreatesDirectories(t *testing.T) {
 	}
 }
 
+// TestWriteArtifact_RejectsTraversal is the M10 guard: even though
+// callers within Skycap always pass Slugify'd paths today, an import
+// path or remote sync could land an artifact row with .. segments or
+// an absolute path. The writer refuses to escape the base.
+func TestWriteArtifact_RejectsTraversal(t *testing.T) {
+	dir := t.TempDir()
+	cases := []string{
+		"../escape.md",
+		"a/../../escape.md",
+		"/etc/passwd",
+	}
+	for _, rel := range cases {
+		t.Run(rel, func(t *testing.T) {
+			_, err := WriteArtifact(dir, rel, "x")
+			if err == nil {
+				t.Errorf("expected WriteArtifact to reject %q, got nil", rel)
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, rel)); statErr == nil {
+				t.Errorf("traversal write succeeded for %q", rel)
+			}
+		})
+	}
+}
+
 func TestWriteArtifactOverwrite(t *testing.T) {
 	dir := t.TempDir()
 

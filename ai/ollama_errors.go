@@ -25,7 +25,7 @@ func (e *OllamaError) IsRetryable() bool {
 
 // parseOllamaError reads the response body and returns a structured OllamaError.
 func parseOllamaError(resp *http.Response) error {
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 
 	ollamaErr := &OllamaError{StatusCode: resp.StatusCode}
 

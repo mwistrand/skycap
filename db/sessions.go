@@ -73,7 +73,13 @@ func (s *SQLiteStore) ListSessions(ctx context.Context, productID string, featur
 }
 
 // SaveCheckpoint persists a conversation checkpoint within a session.
+// messages is validated as a JSON array at this boundary (see
+// validateMessagesJSON) rather than trusting in-process callers.
 func (s *SQLiteStore) SaveCheckpoint(ctx context.Context, sessionID string, note string, messages json.RawMessage) (*Checkpoint, error) {
+	if err := validateMessagesJSON(messages); err != nil {
+		return nil, fmt.Errorf("save checkpoint: %w", err)
+	}
+
 	id := uuid.New().String()
 	now := time.Now().UTC()
 
@@ -121,18 +127,54 @@ func (s *SQLiteStore) GetLatestCheckpoint(ctx context.Context, sessionID string)
 }
 
 // UpdateCheckpointSummary sets the cached AI summary for a checkpoint.
+// Returns a "not found"-shaped error when the checkpoint id is unknown
+// so callers can distinguish "summary stored" from "row vanished
+// between fetch and update" (the recap flow has a real gap there
+// because the user could delete the session before the async summary
+// lands). Matches the existing pattern in UpdateProductIntake /
+// UpdateFeatureIntake.
 func (s *SQLiteStore) UpdateCheckpointSummary(ctx context.Context, checkpointID, summary string) error {
-	_, err := s.db.ExecContext(ctx,
+	result, err := s.db.ExecContext(ctx,
 		`UPDATE checkpoints SET summary = ? WHERE id = ?`, summary, checkpointID,
 	)
 	if err != nil {
 		return fmt.Errorf("update checkpoint summary: %w", err)
+	}
+	n, _ := result.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("update checkpoint summary: checkpoint %q not found", checkpointID)
+	}
+	return nil
+}
+
+// validateMessagesJSON enforces that the messages payload is a JSON
+// array — every Skycap conversation checkpoint is an ordered list of
+// turns — so downstream readers (ListSessionsWithSummary's
+// json_array_length, ConversationSession.UnmarshalMessages) can rely on
+// the invariant.
+func validateMessagesJSON(messages json.RawMessage) error {
+	if len(messages) == 0 {
+		return errors.New("messages JSON is empty")
+	}
+	var arr []json.RawMessage
+	if err := json.Unmarshal(messages, &arr); err != nil {
+		return fmt.Errorf("messages must be a JSON array: %w", err)
+	}
+	// Unmarshalling the literal `null` into a slice is a no-op that
+	// leaves arr nil without error, so reject it explicitly.
+	if arr == nil {
+		return errors.New("messages must be a JSON array, got null")
 	}
 	return nil
 }
 
 // ListSessionsWithSummary returns all sessions for a product (across all features)
 // with the message count from the latest checkpoint and the feature name if scoped.
+//
+// msg_count gates json_array_length behind json_valid + json_type so a
+// legacy row written before SaveCheckpoint's validation (or any future
+// direct-SQL writer) shows as "0 messages" instead of erroring out the
+// whole query.
 func (s *SQLiteStore) ListSessionsWithSummary(ctx context.Context, productID string) ([]SessionSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
@@ -143,7 +185,11 @@ func (s *SQLiteStore) ListSessionsWithSummary(ctx context.Context, productID str
 		LEFT JOIN features f ON s.feature_id = f.id
 		LEFT JOIN (
 			SELECT session_id,
-			       json_array_length(messages) AS msg_count,
+			       CASE
+			           WHEN json_valid(messages) AND json_type(messages) = 'array'
+			           THEN json_array_length(messages)
+			           ELSE 0
+			       END AS msg_count,
 			       ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC) AS rn
 			FROM checkpoints
 		) cp ON cp.session_id = s.id AND cp.rn = 1

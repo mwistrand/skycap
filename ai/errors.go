@@ -7,6 +7,13 @@ import (
 	"net/http"
 )
 
+// maxErrorBodySize bounds how much of an error response body we read
+// into memory before formatting an error. A misbehaving upstream or
+// MITM proxy that streams gigabytes of garbage as a 500 body would
+// otherwise inflate the process — 1 MB is far beyond any real error
+// payload and small enough to be a non-event.
+const maxErrorBodySize = 1 << 20
+
 // APIError represents an error response from the Anthropic API.
 type APIError struct {
 	StatusCode int
@@ -25,7 +32,7 @@ func (e *APIError) IsRetryable() bool {
 
 // parseAPIError reads the response body and returns a structured APIError.
 func parseAPIError(resp *http.Response) error {
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 
 	apiErr := &APIError{StatusCode: resp.StatusCode}
 

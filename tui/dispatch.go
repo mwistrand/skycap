@@ -536,7 +536,7 @@ func (a *App) handleExportJira(ctx context.Context) *CommandResult {
 	for i, story := range stories {
 		if existing, ok := existingByIndex[i]; ok {
 			// Update existing issue.
-			if err := jiraClient.UpdateIssue(existing.JiraIssueID, story); err != nil {
+			if err := jiraClient.UpdateIssue(ctx, existing.JiraIssueID, story); err != nil {
 				errors = append(errors, fmt.Sprintf("update %s: %v", existing.JiraIssueKey, err))
 				continue
 			}
@@ -546,7 +546,7 @@ func (a *App) handleExportJira(ctx context.Context) *CommandResult {
 			updated = append(updated, existing.JiraIssueKey)
 		} else {
 			// Create new issue.
-			key, id, err := jiraClient.CreateIssue(projectKey, story)
+			key, id, err := jiraClient.CreateIssue(ctx, projectKey, story)
 			if err != nil {
 				errors = append(errors, fmt.Sprintf("create story %d: %v", i+1, err))
 				continue
@@ -609,20 +609,31 @@ func (a *App) handleExportMarkdown(ctx context.Context, targetPath string) *Comm
 	}
 
 	basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
-	copied := 0
+	var copied int
+	var failures []string
 
 	for _, artifact := range allArtifacts {
 		content, err := readFile(basePath, artifact.FilePath)
 		if err != nil {
-			continue // skip files that can't be read
+			failures = append(failures, fmt.Sprintf("read %s: %v", artifact.FilePath, err))
+			continue
 		}
 		if _, err := WriteArtifact(targetPath, artifact.FilePath, content); err != nil {
+			failures = append(failures, fmt.Sprintf("write %s: %v", artifact.FilePath, err))
 			continue
 		}
 		copied++
 	}
 
-	return sysMsg(fmt.Sprintf("Exported %d artifact(s) to %s", copied, targetPath))
+	// Surface per-artifact failures inline so a partial export is
+	// distinguishable from a successful one. Previously these were
+	// swallowed by `continue` and the user saw an inflated "N exported"
+	// count.
+	summary := fmt.Sprintf("Exported %d artifact(s) to %s", copied, targetPath)
+	if len(failures) > 0 {
+		summary += fmt.Sprintf("\n%d failed:\n  - %s", len(failures), strings.Join(failures, "\n  - "))
+	}
+	return sysMsg(summary)
 }
 
 func readFile(basePath, relativePath string) (string, error) {
@@ -1058,11 +1069,13 @@ func (a *App) handleSessionRecap(ctx context.Context, args []string, p *db.Produ
 		return &CommandResult{Err: fmt.Errorf("no AI provider configured — run /provider <name>")}
 	}
 
-	// Launch async AI call.
+	// Launch async AI call. The closure pulls a.bgCtx so quitting the
+	// app interrupts the upstream Complete instead of dangling on it.
 	client := a.aiClient
 	model := a.activeModel
 	messages := cp.Messages
 	cpID := cp.ID
+	bgCtx := a.bgCtx
 
 	cmd := func() tea.Msg {
 		msgs, err := ai.UnmarshalMessages(messages)
@@ -1087,7 +1100,7 @@ func (a *App) handleSessionRecap(ctx context.Context, args []string, p *db.Produ
 			Messages:  reqMsgs,
 		}
 
-		result, err := client.Complete(context.Background(), req)
+		result, err := client.Complete(bgCtx, req)
 		return RecapLoadedMsg{Summary: result, CheckpointID: cpID, Err: err}
 	}
 

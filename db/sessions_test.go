@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -193,6 +194,87 @@ func TestDeleteSession(t *testing.T) {
 	cp, _ := store.GetLatestCheckpoint(ctx, sess.ID)
 	if cp != nil {
 		t.Errorf("expected nil checkpoint, got %+v", cp)
+	}
+}
+
+// TestSaveCheckpoint_RejectsNonArrayJSON guards the invariant that
+// downstream readers (ListSessionsWithSummary's json_array_length,
+// ConversationSession decoding) rely on.
+func TestSaveCheckpoint_RejectsNonArrayJSON(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	p, _ := store.CreateProduct(ctx, "skycap", "Skycap", "")
+	sess, _ := store.CreateSession(ctx, p.ID, nil, "intake")
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"object", `{"role":"user"}`},
+		{"string", `"hello"`},
+		{"number", `42`},
+		{"null", `null`},
+		{"empty", ``},
+		{"invalid", `not json`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := store.SaveCheckpoint(ctx, sess.ID, "", json.RawMessage(tc.body))
+			if err == nil {
+				t.Errorf("expected SaveCheckpoint to reject %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
+// TestListSessionsWithSummary_TolerantOfMalformedRow proves a single
+// corrupt checkpoint can't poison the session-list view. Newer code
+// rejects bad JSON at insert (see SaveCheckpoint), but legacy rows or
+// future direct-SQL writers could still land here.
+func TestListSessionsWithSummary_TolerantOfMalformedRow(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	p, _ := store.CreateProduct(ctx, "skycap", "Skycap", "")
+	good, _ := store.CreateSession(ctx, p.ID, nil, "intake")
+	bad, _ := store.CreateSession(ctx, p.ID, nil, "intake")
+
+	if _, err := store.SaveCheckpoint(ctx, good.ID, "", json.RawMessage(`[{"role":"user","content":"hi"}]`)); err != nil {
+		t.Fatalf("seed good checkpoint: %v", err)
+	}
+	// Direct insert bypassing validation, simulating a legacy row.
+	// The value is malformed JSON, which is the case that makes a bare
+	// json_array_length() raise — exactly what the json_valid gate must
+	// absorb so one bad row can't error out the whole query.
+	if _, err := store.db.ExecContext(ctx,
+		`INSERT INTO checkpoints (id, session_id, messages, created_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)`,
+		"corrupt", bad.ID, `not json`,
+	); err != nil {
+		t.Fatalf("seed bad checkpoint: %v", err)
+	}
+
+	summaries, err := store.ListSessionsWithSummary(ctx, p.ID)
+	if err != nil {
+		t.Fatalf("ListSessionsWithSummary should tolerate malformed row, got: %v", err)
+	}
+	if len(summaries) != 2 {
+		t.Fatalf("expected 2 summaries, got %d", len(summaries))
+	}
+}
+
+// TestUpdateCheckpointSummary_NotFound is the M3 regression: a
+// vanished checkpoint id must surface as an error, not silently no-op.
+func TestUpdateCheckpointSummary_NotFound(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	err := store.UpdateCheckpointSummary(ctx, "does-not-exist", "summary")
+	if err == nil {
+		t.Fatal("expected error for missing checkpoint, got nil")
+	}
+	if !strings.Contains(err.Error(), "not found") {
+		t.Errorf("error should be a not-found, got: %v", err)
 	}
 }
 

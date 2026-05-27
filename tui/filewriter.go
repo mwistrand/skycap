@@ -40,8 +40,18 @@ func ResolveArtifactBasePath(cfg *config.ProjectConfig, productSlug string) stri
 
 // WriteArtifact writes content to the given path, creating directories as needed.
 // Returns the word count.
+//
+// relativePath is validated to stay inside basePath: ResolveArtifactPath
+// only produces Slugify'd names today, but the same writer also serves
+// /export markdown, which copies whatever artifact.FilePath the store
+// has on file. If a future code path (import, sync from a remote) ever
+// inserts a row with `..` segments or an absolute path, the check below
+// keeps the write contained instead of silently traversing.
 func WriteArtifact(basePath string, relativePath string, content string) (int, error) {
-	fullPath := filepath.Join(basePath, relativePath)
+	fullPath, err := safeJoin(basePath, relativePath)
+	if err != nil {
+		return 0, err
+	}
 
 	dir := filepath.Dir(fullPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -54,4 +64,28 @@ func WriteArtifact(basePath string, relativePath string, content string) (int, e
 
 	wordCount := len(strings.Fields(content))
 	return wordCount, nil
+}
+
+// safeJoin returns filepath.Join(base, rel) only when the result is
+// strictly under base. Rejects absolute relative paths and paths that
+// escape via `..`. Both inputs are resolved to absolute form via
+// filepath.Abs so a symlink-free in-tree path passes the prefix check
+// even when callers hand us relative bases (the default ./docs/<slug>
+// shape).
+func safeJoin(base, rel string) (string, error) {
+	if filepath.IsAbs(rel) {
+		return "", fmt.Errorf("artifact path %q must be relative, not absolute", rel)
+	}
+	absBase, err := filepath.Abs(base)
+	if err != nil {
+		return "", fmt.Errorf("resolve base path: %w", err)
+	}
+	cleaned := filepath.Join(absBase, rel)
+	// Compare against the base with a trailing separator so a sibling
+	// directory like "<base>-evil" isn't accepted as "under base".
+	prefix := absBase + string(filepath.Separator)
+	if cleaned != absBase && !strings.HasPrefix(cleaned, prefix) {
+		return "", fmt.Errorf("artifact path %q escapes base %q", rel, base)
+	}
+	return cleaned, nil
 }

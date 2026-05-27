@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 )
 
@@ -123,14 +124,25 @@ func (p *OpenAISSEParser) Parse(line string) ([]StreamChunk, bool) {
 	return chunks, false
 }
 
-// flushToolCalls emits StreamChunks for all accumulated tool calls and resets state.
+// flushToolCalls emits StreamChunks for all accumulated tool calls and
+// resets state. Tool calls are emitted in ascending index order so the
+// abstraction's ordered-tools promise holds — Go map iteration is
+// randomized, which would otherwise reorder a multi-tool response on
+// every run and surprise any caller that expects positional semantics.
 func (p *OpenAISSEParser) flushToolCalls() []StreamChunk {
 	if len(p.toolCalls) == 0 {
 		return nil
 	}
 
-	var chunks []StreamChunk
-	for _, tc := range p.toolCalls {
+	indices := make([]int, 0, len(p.toolCalls))
+	for i := range p.toolCalls {
+		indices = append(indices, i)
+	}
+	sort.Ints(indices)
+
+	chunks := make([]StreamChunk, 0, len(indices))
+	for _, i := range indices {
+		tc := p.toolCalls[i]
 		chunks = append(chunks, StreamChunk{
 			Type:      "tool_use",
 			ToolName:  tc.name,

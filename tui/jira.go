@@ -2,10 +2,12 @@ package tui
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -19,18 +21,29 @@ type JiraClient struct {
 	httpClient *http.Client
 }
 
-// NewJiraClient creates a Jira API client.
+// NewJiraClient creates a Jira API client. The transport mirrors the
+// AI client's defensive setup: dial timeout (so a stuck connect can't
+// hang for the OS default minutes) and a separate response-header
+// timeout (so a slow Jira can't sit on an open TCP connection for the
+// full Timeout budget while serving nothing). Per-call cancellation
+// runs through ctx on CreateIssue/UpdateIssue.
 func NewJiraClient(baseURL, email, token string) *JiraClient {
 	return &JiraClient{
-		baseURL:    strings.TrimRight(baseURL, "/"),
-		email:      email,
-		token:      token,
-		httpClient: &http.Client{Timeout: 30 * time.Second},
+		baseURL: strings.TrimRight(baseURL, "/"),
+		email:   email,
+		token:   token,
+		httpClient: &http.Client{
+			Timeout: 30 * time.Second,
+			Transport: &http.Transport{
+				DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+				ResponseHeaderTimeout: 20 * time.Second,
+			},
+		},
 	}
 }
 
 // CreateIssue creates a new Jira issue and returns the key and ID.
-func (j *JiraClient) CreateIssue(projectKey string, story Story) (issueKey, issueID string, err error) {
+func (j *JiraClient) CreateIssue(ctx context.Context, projectKey string, story Story) (issueKey, issueID string, err error) {
 	body := map[string]any{
 		"fields": map[string]any{
 			"project":     map[string]string{"key": projectKey},
@@ -50,7 +63,7 @@ func (j *JiraClient) CreateIssue(projectKey string, story Story) (issueKey, issu
 		return "", "", fmt.Errorf("marshal issue: %w", err)
 	}
 
-	req, err := http.NewRequest("POST", j.baseURL+"/rest/api/3/issue", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, "POST", j.baseURL+"/rest/api/3/issue", bytes.NewReader(data))
 	if err != nil {
 		return "", "", fmt.Errorf("create request: %w", err)
 	}
@@ -78,7 +91,7 @@ func (j *JiraClient) CreateIssue(projectKey string, story Story) (issueKey, issu
 }
 
 // UpdateIssue updates an existing Jira issue.
-func (j *JiraClient) UpdateIssue(issueID string, story Story) error {
+func (j *JiraClient) UpdateIssue(ctx context.Context, issueID string, story Story) error {
 	body := map[string]any{
 		"fields": map[string]any{
 			"summary":     story.Title,
@@ -95,7 +108,7 @@ func (j *JiraClient) UpdateIssue(issueID string, story Story) error {
 		return fmt.Errorf("marshal update: %w", err)
 	}
 
-	req, err := http.NewRequest("PUT", j.baseURL+"/rest/api/3/issue/"+issueID, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, "PUT", j.baseURL+"/rest/api/3/issue/"+issueID, bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
@@ -122,7 +135,10 @@ func (j *JiraClient) setHeaders(req *http.Request) {
 }
 
 func (j *JiraClient) readError(resp *http.Response) error {
-	body, _ := io.ReadAll(resp.Body)
+	// Bound the read so a misbehaving Jira instance (or a MITM that
+	// substitutes the response) can't balloon memory by streaming a
+	// huge body on an error response.
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	return fmt.Errorf("jira api %d: %s", resp.StatusCode, string(body))
 }
 

@@ -25,7 +25,7 @@ func (e *GeminiError) IsRetryable() bool {
 
 // parseGeminiError reads the response body and returns a structured GeminiError.
 func parseGeminiError(resp *http.Response) error {
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 
 	geminiErr := &GeminiError{StatusCode: resp.StatusCode}
 

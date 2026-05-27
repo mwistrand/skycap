@@ -38,11 +38,25 @@ type App struct {
 	streamBuf             *strings.Builder      // accumulates the current AI response
 	streamCh              <-chan ai.StreamChunk // active stream channel
 	streamCancel          context.CancelFunc    // cancels the in-flight stream; nil between streams
+	// bgCtx scopes background AI/DB work the user kicked off via the
+	// UI but that we don't want to block the bubbletea loop on (recap
+	// summarisation, auto-checkpoint, async UpdateCheckpointSummary).
+	// It outlives any single stream so endStream doesn't cancel it,
+	// and the owner (cmd/root.go) cancels it after Program.Run returns
+	// so quit doesn't leave background goroutines stuck on slow
+	// upstream calls.
+	bgCtx context.Context
 	streamToolUsed        bool                  // true if a tool was invoked during the current stream
 	intakeJustCompleted   bool                  // true if intake completed during the current stream
 	pendingResumeContinue bool                  // true when waiting for y/N after session resume
 	followUpAttempted     bool                  // true after one ephemeral follow-up to prevent loops
 	generation            *GenerationMeta       // non-nil when streaming a generation (not conversation)
+	// checkpointWarned suppresses the auto-checkpoint chat warning
+	// after its first appearance. Auto-checkpoint runs after every AI
+	// response, so a persistent DB failure (locked file, full disk)
+	// would otherwise pile dozens of identical warnings into the chat
+	// with no path for the user to act on them.
+	checkpointWarned bool
 
 	width  int
 	height int
@@ -57,11 +71,15 @@ type App struct {
 // once helpers fan out — a missing reassignment in any return path
 // silently drops state. Pointer-only is the safer default here.
 func NewApp(
+	bgCtx context.Context,
 	appCtx *config.AppContext,
 	store db.Store,
 	globalCfg *config.GlobalConfig,
 	projectCfg *config.ProjectConfig,
 ) *App {
+	if bgCtx == nil {
+		bgCtx = context.Background()
+	}
 	cb := NewContextBar()
 	chat := NewChatView(80, 20)
 	prompt := NewPromptInput()
@@ -107,6 +125,7 @@ func NewApp(
 	}
 
 	return &App{
+		bgCtx:          bgCtx,
 		ctx:            appCtx,
 		store:          store,
 		globalCfg:      globalCfg,
@@ -188,7 +207,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// Cache the summary.
 		if msg.CheckpointID != "" {
-			_ = a.store.UpdateCheckpointSummary(context.Background(), msg.CheckpointID, msg.Summary)
+			_ = a.store.UpdateCheckpointSummary(a.bgCtx, msg.CheckpointID, msg.Summary)
 		}
 		a.chatView.AddMessage(ChatMessage{
 			Role:    RoleSystem,
@@ -813,9 +832,25 @@ func (a *App) autoCheckpoint() {
 		return
 	}
 
-	if _, err := a.store.SaveCheckpoint(context.Background(), a.dbSession.ID, "auto", data); err != nil {
-		a.intakeWarn(fmt.Sprintf("auto-checkpoint: %v", err))
+	if _, err := a.store.SaveCheckpoint(a.bgCtx, a.dbSession.ID, "auto", data); err != nil {
+		a.checkpointWarn(err)
 	}
+}
+
+// checkpointWarn surfaces an auto-checkpoint failure exactly once per
+// app run. Tagging it as "auto-checkpoint" (not "intake update", which
+// the previous code did) lets the user reason about what failed; the
+// one-shot behaviour keeps a persistent failure (e.g. disk full) from
+// drowning the chat in noise the user can't act on.
+func (a *App) checkpointWarn(err error) {
+	if a.checkpointWarned {
+		return
+	}
+	a.checkpointWarned = true
+	a.chatView.AddMessage(ChatMessage{
+		Role:    RoleSystem,
+		Content: fmt.Sprintf("⚠ auto-checkpoint failed: %v (further failures suppressed this session)", err),
+	})
 }
 
 // ensureSession creates a conversation session if none exists.

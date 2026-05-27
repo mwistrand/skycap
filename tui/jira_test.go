@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -33,7 +34,7 @@ func TestJiraCreateIssue(t *testing.T) {
 
 	client := NewJiraClient(server.URL, "user@test.com", "api-token")
 
-	key, id, err := client.CreateIssue("SKY", Story{
+	key, id, err := client.CreateIssue(context.Background(), "SKY", Story{
 		Title:              "As a developer, I want to push stories",
 		AcceptanceCriteria: "- Given X, when Y, then Z",
 		StoryPoints:        "3",
@@ -79,7 +80,7 @@ func TestJiraUpdateIssue(t *testing.T) {
 	defer server.Close()
 
 	client := NewJiraClient(server.URL, "user@test.com", "api-token")
-	err := client.UpdateIssue("10042", Story{Title: "Updated title"})
+	err := client.UpdateIssue(context.Background(), "10042", Story{Title: "Updated title"})
 	if err != nil {
 		t.Fatalf("UpdateIssue: %v", err)
 	}
@@ -93,7 +94,7 @@ func TestJiraCreateIssueUnauthorized(t *testing.T) {
 	defer server.Close()
 
 	client := NewJiraClient(server.URL, "bad@test.com", "bad-token")
-	_, _, err := client.CreateIssue("SKY", Story{Title: "test"})
+	_, _, err := client.CreateIssue(context.Background(), "SKY", Story{Title: "test"})
 	if err == nil {
 		t.Fatal("expected error for 401")
 	}
@@ -110,7 +111,7 @@ func TestJiraUpdateIssueNotFound(t *testing.T) {
 	defer server.Close()
 
 	client := NewJiraClient(server.URL, "user@test.com", "api-token")
-	err := client.UpdateIssue("99999", Story{Title: "test"})
+	err := client.UpdateIssue(context.Background(), "99999", Story{Title: "test"})
 	if err == nil {
 		t.Fatal("expected error for 404")
 	}

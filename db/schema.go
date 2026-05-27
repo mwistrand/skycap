@@ -48,6 +48,10 @@ var migrations = []Migration{
 		Up:                 applyCascadeForeignKeys,
 		DisableForeignKeys: true,
 	},
+	{
+		Version: 4,
+		Up:      applyListFilterIndexes,
+	},
 }
 
 // init enforces the invariant Migrate relies on: migrations are in
@@ -287,6 +291,33 @@ var cascadeFKStatements = []string{
 	`INSERT INTO jira_issues_new SELECT * FROM jira_issues`,
 	`DROP TABLE jira_issues`,
 	`ALTER TABLE jira_issues_new RENAME TO jira_issues`,
+}
+
+// applyListFilterIndexes adds covering indexes for every WHERE clause
+// the store issues against a non-primary-key column. Without them
+// ListSessions/ListArtifacts/GetLatestCheckpoint/GetJiraIssues full-scan
+// the table — trivial today (single user, small dataset) but the first
+// thing to hurt as artifacts and checkpoints accumulate.
+func applyListFilterIndexes(tx *sql.Tx) error {
+	for _, stmt := range listFilterIndexStatements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("create index: %w\nstatement: %s", err, stmt)
+		}
+	}
+	return nil
+}
+
+var listFilterIndexStatements = []string{
+	// (product_id, last_active) so ListSessionsWithSummary's
+	// `WHERE product_id = ? ORDER BY last_active DESC` is served
+	// without a temp b-tree sort. features needs no index here: its
+	// UNIQUE(product_id, slug) already covers WHERE product_id = ?.
+	`CREATE INDEX IF NOT EXISTS idx_sessions_product_id ON sessions(product_id, last_active)`,
+	`CREATE INDEX IF NOT EXISTS idx_sessions_feature_id ON sessions(feature_id)`,
+	`CREATE INDEX IF NOT EXISTS idx_checkpoints_session_id ON checkpoints(session_id, created_at)`,
+	`CREATE INDEX IF NOT EXISTS idx_artifacts_product_id ON artifacts(product_id, type)`,
+	`CREATE INDEX IF NOT EXISTS idx_artifacts_feature_id ON artifacts(feature_id, type)`,
+	`CREATE INDEX IF NOT EXISTS idx_jira_issues_artifact_id ON jira_issues(artifact_id)`,
 }
 
 // baselineStatements is the v2 schema applied to a fresh database. Do

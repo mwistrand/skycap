@@ -29,7 +29,7 @@ func newTestApp(t *testing.T) *App {
 	store := db.NewSQLiteStore(database)
 	appCtx := &config.AppContext{}
 
-	app := NewApp(appCtx, store, &config.GlobalConfig{}, nil)
+	app := NewApp(context.Background(), appCtx, store, &config.GlobalConfig{}, nil)
 	app.width = 80
 	app.height = 24
 	app.layout()

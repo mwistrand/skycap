@@ -1,10 +1,14 @@
 package cmd
 
 import (
+	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -70,14 +74,27 @@ func runTUI() error {
 
 	projectCfg, _, _ := config.FindProjectConfig("")
 
-	app := tui.NewApp(appCtx, store, globalCfg, projectCfg)
+	// bgCtx scopes background AI/DB calls the TUI kicks off (recap,
+	// auto-checkpoint, async summary persist). Cancelling on return
+	// from Program.Run interrupts any in-flight upstream call so quit
+	// doesn't dangle.
+	bgCtx, cancelBg := context.WithCancel(context.Background())
+	defer cancelBg()
+
+	app := tui.NewApp(bgCtx, appCtx, store, globalCfg, projectCfg)
 	p := tea.NewProgram(app, tea.WithAltScreen())
 
 	// Enable the Kitty keyboard protocol (flags=1: disambiguate escape
 	// codes) so terminals like Ghostty send distinct sequences for
-	// modified keys such as Shift+Enter.
-	os.Stdout.WriteString("\x1b[>1u")
-	defer os.Stdout.WriteString("\x1b[<u")
+	// modified keys such as Shift+Enter. Some legacy terminals don't
+	// honour CSI-u and render the literal escape on the prompt line, so
+	// gate on a TTY plus a $TERM_PROGRAM the protocol is known to
+	// support. Anything else falls back to the standard ANSI key codes
+	// — bubbletea still works, the user just loses Shift+Enter.
+	if kittySupported() {
+		os.Stdout.WriteString("\x1b[>1u")
+		defer os.Stdout.WriteString("\x1b[<u")
+	}
 
 	// Handle OS signals for graceful shutdown.
 	sigCh := make(chan os.Signal, 1)
@@ -153,6 +170,13 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// One stdin reader for the whole flow: fmt.Scan and fmt.Scanln
+	// leave the trailing newline on the buffer, so following calls
+	// would silently consume an empty token. Reading whole lines with
+	// bufio.NewReader is consistent and avoids the leftover-newline
+	// bug in the previous implementation.
+	stdin := bufio.NewReader(os.Stdin)
+
 	var slug string
 	if len(products) > 0 {
 		fmt.Println("Existing products:")
@@ -162,15 +186,17 @@ func runInit(cmd *cobra.Command, args []string) error {
 		fmt.Printf("  %d. Create new\n", len(products)+1)
 		fmt.Print("\nChoice: ")
 
-		var choice int
-		if _, err := fmt.Scan(&choice); err != nil {
-			return fmt.Errorf("invalid input: %w", err)
+		choiceStr, _ := stdin.ReadString('\n')
+		choiceStr = strings.TrimSpace(choiceStr)
+		choice, err := strconv.Atoi(choiceStr)
+		if err != nil {
+			return fmt.Errorf("invalid input %q: %w", choiceStr, err)
 		}
 
 		if choice >= 1 && choice <= len(products) {
 			slug = products[choice-1].Slug
 		} else if choice == len(products)+1 {
-			slug, err = promptNewProduct(store, cmd)
+			slug, err = promptNewProduct(stdin, store, cmd)
 			if err != nil {
 				return err
 			}
@@ -178,7 +204,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("invalid choice: %d", choice)
 		}
 	} else {
-		slug, err = promptNewProduct(store, cmd)
+		slug, err = promptNewProduct(stdin, store, cmd)
 		if err != nil {
 			return err
 		}
@@ -187,10 +213,8 @@ func runInit(cmd *cobra.Command, args []string) error {
 	defaultDocs := fmt.Sprintf("./docs/%s", slug)
 	fmt.Printf("Output directory [%s]: ", defaultDocs)
 
-	var docsDir string
-	if _, err := fmt.Scanln(&docsDir); err != nil {
-		docsDir = ""
-	}
+	docsDir, _ := stdin.ReadString('\n')
+	docsDir = strings.TrimSpace(docsDir)
 	if docsDir == "" {
 		docsDir = defaultDocs
 	}
@@ -216,32 +240,56 @@ func runInit(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func promptNewProduct(store db.Store, cmd *cobra.Command) (string, error) {
+func promptNewProduct(stdin *bufio.Reader, store db.Store, cmd *cobra.Command) (string, error) {
 	fmt.Print("Product name: ")
-	var name string
-	if _, err := fmt.Scanln(&name); err != nil {
-		return "", fmt.Errorf("reading product name: %w", err)
-	}
+	// ReadString returns io.EOF alongside the data when input lacks a
+	// trailing newline (piped input, heredoc, Ctrl+D), so don't treat
+	// the error as fatal — the empty-name check below is the real guard.
+	nameLine, _ := stdin.ReadString('\n')
+	name := strings.TrimSpace(nameLine)
 	if name == "" {
 		return "", fmt.Errorf("product name is required")
 	}
 
 	slug := config.Slugify(name)
 	fmt.Printf("Slug [%s]: ", slug)
-	var customSlug string
-	if _, err := fmt.Scanln(&customSlug); err != nil {
-		customSlug = ""
-	}
+	customLine, _ := stdin.ReadString('\n')
+	customSlug := strings.TrimSpace(customLine)
 	if customSlug != "" {
 		slug = config.Slugify(customSlug)
 	}
 
-	_, err := store.CreateProduct(cmd.Context(), slug, name, "")
-	if err != nil {
+	if _, err := store.CreateProduct(cmd.Context(), slug, name, ""); err != nil {
 		return "", err
 	}
 
 	return slug, nil
+}
+
+// kittySupported reports whether the current stdout is a TTY whose
+// terminal is on a hand-maintained allow-list of programs known to
+// support the Kitty keyboard protocol's CSI-u sequences. The list is
+// intentionally conservative: a terminal not listed here falls back to
+// standard ANSI keys (losing only Shift+Enter) rather than risk a
+// terminal echoing the raw escape onto the prompt line.
+func kittySupported() bool {
+	fi, err := os.Stdout.Stat()
+	if err != nil {
+		return false
+	}
+	if fi.Mode()&os.ModeCharDevice == 0 {
+		return false // not a tty (pipe, redirect, etc.)
+	}
+	switch os.Getenv("TERM_PROGRAM") {
+	case "ghostty", "WezTerm", "kitty":
+		return true
+	}
+	// Some terminals advertise via $TERM rather than $TERM_PROGRAM.
+	switch os.Getenv("TERM") {
+	case "xterm-kitty", "wezterm":
+		return true
+	}
+	return false
 }
 
 func dbPath() (string, error) {

@@ -160,9 +160,12 @@ func (c *ChatView) renderMessage(msg ChatMessage, maxWidth int) string {
 	}
 }
 
-// lipglossWrap is a simple word wrapper for content.
+// lipglossWrap wraps content on word boundaries by display width
+// (lipgloss.Width) rather than byte count, so multi-byte runes (Unicode
+// punctuation, emoji, CJK) line up with the rest of this file's width
+// math. A single token wider than maxWidth is still emitted unbroken.
 func lipglossWrap(s string, maxWidth int) string {
-	if maxWidth <= 0 || len(s) <= maxWidth {
+	if maxWidth <= 0 || lipgloss.Width(s) <= maxWidth {
 		return s
 	}
 
@@ -171,7 +174,8 @@ func lipglossWrap(s string, maxWidth int) string {
 	lineLen := 0
 
 	for i, w := range words {
-		if i > 0 && lineLen+1+len(w) > maxWidth {
+		wWidth := lipgloss.Width(w)
+		if i > 0 && lineLen+1+wWidth > maxWidth {
 			result.WriteByte('\n')
 			lineLen = 0
 		} else if i > 0 {
@@ -179,7 +183,7 @@ func lipglossWrap(s string, maxWidth int) string {
 			lineLen++
 		}
 		result.WriteString(w)
-		lineLen += len(w)
+		lineLen += wWidth
 	}
 
 	return result.String()

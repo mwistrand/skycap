@@ -71,6 +71,9 @@ func TestLipglossWrapBasic(t *testing.T) {
 		{"exact width", "abc", 3, "abc"},
 		{"wraps at word boundary", "hello world", 6, "hello\nworld"},
 		{"no continuation indent", "aaa bbb ccc", 4, "aaa\nbbb\nccc"},
+		// 你好 is 4 display columns but 6 bytes, so "你好 ab" fits in 7
+		// columns; byte-based wrapping would have split it.
+		{"wide runes measured by display width", "你好 ab", 7, "你好 ab"},
 	}
 
 	for _, tt := range tests {

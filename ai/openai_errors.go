@@ -25,7 +25,7 @@ func (e *OpenAIError) IsRetryable() bool {
 
 // parseOpenAIError reads the response body and returns a structured OpenAIError.
 func parseOpenAIError(resp *http.Response) error {
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 
 	oaiErr := &OpenAIError{StatusCode: resp.StatusCode}
 
