@@ -509,7 +509,10 @@ func (a *App) handleExportCmd(ctx context.Context, args []string) *CommandResult
 	}
 }
 
-// handleExportJira pushes stories to Jira.
+// handleExportJira validates configuration and dispatches the
+// create/update/sync HTTP loop to a goroutine that returns a
+// jiraExportCompletedMsg. Setup (config, artifact lookup, story
+// parsing) runs synchronously so config errors surface immediately.
 func (a *App) handleExportJira(ctx context.Context) *CommandResult {
 	if a.ctx.FeatureSlug == "" {
 		return &CommandResult{Err: fmt.Errorf("no active feature — /export jira requires a feature with generated stories")}
@@ -575,52 +578,58 @@ func (a *App) handleExportJira(ctx context.Context) *CommandResult {
 	}
 
 	jiraClient := NewJiraClient(jiraCfg.BaseURL, jiraCfg.Email, jiraToken)
+	store := a.store
+	bgCtx := a.bgCtx
+	artifactID := artifact.ID
 
-	var created, updated []string
-	var errors []string
+	return &CommandResult{
+		ChatMessages: []ChatMessage{{
+			Role:    RoleSystem,
+			Content: fmt.Sprintf("Exporting %d story(ies) to Jira…", len(stories)),
+		}},
+		Cmd: func() tea.Msg {
+			var created, updated []string
+			var errors []string
 
-	for i, story := range stories {
-		if existing, ok := existingByIndex[i]; ok {
-			// Update existing issue.
-			if err := jiraClient.UpdateIssue(ctx, existing.JiraIssueID, story); err != nil {
-				errors = append(errors, fmt.Sprintf("update %s: %v", existing.JiraIssueKey, err))
-				continue
+			for i, story := range stories {
+				if existing, ok := existingByIndex[i]; ok {
+					if err := jiraClient.UpdateIssue(bgCtx, existing.JiraIssueID, story); err != nil {
+						errors = append(errors, fmt.Sprintf("update %s: %v", existing.JiraIssueKey, err))
+						continue
+					}
+					if err := store.UpdateJiraSync(bgCtx, existing.JiraIssueID); err != nil {
+						errors = append(errors, fmt.Sprintf("sync %s: %v", existing.JiraIssueKey, err))
+					}
+					updated = append(updated, existing.JiraIssueKey)
+				} else {
+					key, id, err := jiraClient.CreateIssue(bgCtx, projectKey, story)
+					if err != nil {
+						errors = append(errors, fmt.Sprintf("create story %d: %v", i+1, err))
+						continue
+					}
+					if err := store.RecordJiraIssue(bgCtx, artifactID, i, key, id); err != nil {
+						errors = append(errors, fmt.Sprintf("record %s: %v", key, err))
+					}
+					created = append(created, key)
+				}
 			}
-			if err := a.store.UpdateJiraSync(ctx, existing.JiraIssueID); err != nil {
-				errors = append(errors, fmt.Sprintf("sync %s: %v", existing.JiraIssueKey, err))
-			}
-			updated = append(updated, existing.JiraIssueKey)
-		} else {
-			// Create new issue.
-			key, id, err := jiraClient.CreateIssue(ctx, projectKey, story)
-			if err != nil {
-				errors = append(errors, fmt.Sprintf("create story %d: %v", i+1, err))
-				continue
-			}
-			if err := a.store.RecordJiraIssue(ctx, artifact.ID, i, key, id); err != nil {
-				errors = append(errors, fmt.Sprintf("record %s: %v", key, err))
-			}
-			created = append(created, key)
-		}
-	}
 
-	// Build summary.
-	var parts []string
-	if len(created) > 0 {
-		parts = append(parts, fmt.Sprintf("✓ Created %s", strings.Join(created, ", ")))
+			var parts []string
+			if len(created) > 0 {
+				parts = append(parts, fmt.Sprintf("✓ Created %s", strings.Join(created, ", ")))
+			}
+			if len(updated) > 0 {
+				parts = append(parts, fmt.Sprintf("✓ Updated %s", strings.Join(updated, ", ")))
+			}
+			if len(errors) > 0 {
+				parts = append(parts, fmt.Sprintf("✗ Errors: %s", strings.Join(errors, "; ")))
+			}
+			if len(parts) == 0 {
+				return jiraExportCompletedMsg{summary: "No stories to export."}
+			}
+			return jiraExportCompletedMsg{summary: strings.Join(parts, "  ·  ")}
+		},
 	}
-	if len(updated) > 0 {
-		parts = append(parts, fmt.Sprintf("✓ Updated %s", strings.Join(updated, ", ")))
-	}
-	if len(errors) > 0 {
-		parts = append(parts, fmt.Sprintf("✗ Errors: %s", strings.Join(errors, "; ")))
-	}
-
-	if len(parts) == 0 {
-		return sysMsg("No stories to export.")
-	}
-
-	return sysMsg(strings.Join(parts, "  ·  "))
 }
 
 // handleExportMarkdown copies artifacts to a target directory.
@@ -1506,27 +1515,9 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 		a.chatView.AddMessage(msg)
 	}
 
-	// Start streaming if there's a generation request.
-	if result.StreamRequest != nil && a.aiClient != nil {
-		if result.StreamRequest.Model == "" {
-			result.StreamRequest.Model = a.activeModel
-		}
-
-		ch, err := a.aiClient.StreamWithRetry(a.startStream(), *result.StreamRequest)
-		if err != nil {
-			a.endStream()
-			a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: "✗ " + err.Error()})
-			return nil
-		}
-
-		a.streaming = true
-		a.streamBuf.Reset()
-		a.streamCh = ch
-		a.generation = result.Generation
-		a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
-		return waitForStreamChunk(ch)
-	}
-
+	// Apply context changes before starting any stream — handlers like
+	// /product new return both SetProduct and StreamRequest, and the
+	// stream's intake tool callbacks read a.ctx.ProductSlug at fire time.
 	if result.SetProduct != nil {
 		a.ctx.ProductSlug = *result.SetProduct
 		if p, err := a.store.GetProduct(context.Background(), *result.SetProduct); err == nil && p != nil {
@@ -1566,6 +1557,30 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 		a.refreshContextBarTag()
 		if err := config.SaveContext(a.ctx); err != nil {
 			a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: fmt.Sprintf("⚠ save context: %v", err)})
+		}
+	}
+
+	// Start streaming if there's a generation request. Set state
+	// synchronously so the next render shows the placeholder and the
+	// streaming flag gates input, then defer StreamWithRetry to a Cmd
+	// so the provider's first-byte latency does not block the Update
+	// loop — same pattern as handleSubmit and the follow-up branch.
+	if result.StreamRequest != nil && a.aiClient != nil {
+		if result.StreamRequest.Model == "" {
+			result.StreamRequest.Model = a.activeModel
+		}
+
+		a.streaming = true
+		a.streamBuf.Reset()
+		a.generation = result.Generation
+		a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
+
+		client := a.aiClient
+		ctx := a.startStream()
+		req := *result.StreamRequest
+		return func() tea.Msg {
+			ch, err := client.StreamWithRetry(ctx, req)
+			return streamReadyMsg{Ch: ch, Err: err}
 		}
 	}
 

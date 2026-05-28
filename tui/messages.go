@@ -34,3 +34,32 @@ type streamReadyMsg struct {
 	Ch  <-chan ai.StreamChunk
 	Err error
 }
+
+// checkpointSavedMsg is the result of an async auto-checkpoint write.
+type checkpointSavedMsg struct {
+	err error
+}
+
+// generationCompletedMsg is the result of an async artifact write +
+// DB record. failedAt distinguishes which stage failed ("write" or
+// "record"); empty on success.
+type generationCompletedMsg struct {
+	basePath  string
+	relPath   string
+	wordCount int
+	failedAt  string
+	err       error
+}
+
+// intakeToolProcessedMsg is the result of an async intake-tool merge.
+// justCompleted is true on the transition from incomplete to complete
+// so the next-steps card fires exactly once.
+type intakeToolProcessedMsg struct {
+	err           error
+	justCompleted bool
+}
+
+// jiraExportCompletedMsg is the result of an async /export jira run.
+type jiraExportCompletedMsg struct {
+	summary string
+}

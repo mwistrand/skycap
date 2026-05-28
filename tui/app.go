@@ -55,7 +55,6 @@ type App struct {
 	// upstream calls.
 	bgCtx context.Context
 	streamToolUsed        bool                  // true if a tool was invoked during the current stream
-	intakeJustCompleted   bool                  // true if intake completed during the current stream
 	pendingResumeContinue bool                  // true when waiting for y/N after session resume
 	followUpAttempted     bool                  // true after one ephemeral follow-up to prevent loops
 	generation            *GenerationMeta       // non-nil when streaming a generation (not conversation)
@@ -319,10 +318,76 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				Role:    RoleSystem,
 				Content: "✗ " + msg.Err.Error(),
 			})
+			// Reset the follow-up latch so the next turn that tool-uses
+			// with no text content can attempt its follow-up again,
+			// rather than falling into the "empty response" branch.
+			a.followUpAttempted = false
 			return a, nil
 		}
 		a.streamCh = msg.Ch
 		return a, waitForStreamChunk(msg.Ch)
+
+	case checkpointSavedMsg:
+		if msg.err != nil {
+			a.checkpointWarn(msg.err)
+		}
+		return a, nil
+
+	case generationCompletedMsg:
+		switch msg.failedAt {
+		case "write":
+			a.chatView.AddMessage(ChatMessage{
+				Role:    RoleSystem,
+				Content: "✗ Failed to write artifact: " + msg.err.Error(),
+			})
+		case "record":
+			a.chatView.AddMessage(ChatMessage{
+				Role:    RoleSystem,
+				Content: "✗ Failed to record artifact: " + msg.err.Error(),
+			})
+		default:
+			a.chatView.AddMessage(ChatMessage{
+				Role:    RoleArtifact,
+				Content: fmt.Sprintf("↳ %s/%s   %d words · generated", msg.basePath, msg.relPath, msg.wordCount),
+			})
+		}
+		return a, nil
+
+	case intakeToolProcessedMsg:
+		// On the just-completed transition, drop the intake tools from
+		// the session so the next turn isn't pushed back into intake
+		// mode, and emit the next-steps card.
+		if msg.err != nil {
+			a.intakeWarn(msg.err.Error())
+		} else if msg.justCompleted {
+			if a.session != nil {
+				a.session.Tools = nil
+			}
+			nextCmd := "/generate prd"
+			if a.ctx != nil && a.ctx.FeatureSlug != "" {
+				nextCmd = "/generate spec"
+			}
+			a.chatView.AddMessage(ChatMessage{
+				Role: RoleSystem,
+				Content: fmt.Sprintf(
+					"✓ All intake fields resolved.\n\n"+
+						"Next steps:\n"+
+						"  • %s — generate the first artifact\n"+
+						"  • Keep talking — refine answers, explore competitors, or dig into edge cases\n"+
+						"  • /feature new <name> — drill into a specific feature",
+					nextCmd,
+				),
+			})
+		}
+		a.refreshContextBarTag()
+		return a, nil
+
+	case jiraExportCompletedMsg:
+		a.chatView.AddMessage(ChatMessage{
+			Role:    RoleSystem,
+			Content: msg.summary,
+		})
+		return a, nil
 	}
 
 	// Don't delegate to sub-models while picker is active.
@@ -571,7 +636,6 @@ func (a *App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 		a.streamBuf.Reset()
 		a.streamCh = nil
 		a.streamToolUsed = false
-		a.intakeJustCompleted = false
 		a.followUpAttempted = false
 		return a, nil
 	}
@@ -614,21 +678,20 @@ func (a *App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 					Messages:  ephemeralMsgs,
 					Tools:     a.session.Tools,
 				}
-				ch, err := a.aiClient.StreamWithRetry(a.startStream(), req)
-				if err != nil {
-					a.chatView.AddMessage(ChatMessage{
-						Role:    RoleSystem,
-						Content: "✗ Follow-up failed: " + err.Error(),
-					})
-				} else {
-					a.streaming = true
-					a.streamBuf.Reset()
-					a.streamCh = ch
-					a.streamToolUsed = false
-					a.intakeJustCompleted = false
-					a.followUpAttempted = true
-					a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
-					return a, waitForStreamChunk(ch)
+				a.streaming = true
+				a.streamBuf.Reset()
+				a.streamToolUsed = false
+				a.followUpAttempted = true
+				a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
+
+				client := a.aiClient
+				ctx := a.startStream()
+				return a, func() tea.Msg {
+					ch, err := client.StreamWithRetry(ctx, req)
+					if err != nil {
+						err = fmt.Errorf("Follow-up failed: %w", err)
+					}
+					return streamReadyMsg{Ch: ch, Err: err}
 				}
 			} else {
 				// The AI returned no content and no tool call. This typically
@@ -642,24 +705,30 @@ func (a *App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 
+		var cmds []tea.Cmd
+		sessionChanged := false
 		if a.generation != nil {
-			// Artifact generation completed — write file and record.
-			a.completeGeneration(content)
+			// Generation streams produce an artifact, not a conversation
+			// turn, so no checkpoint is needed here.
+			cmds = append(cmds, a.completeGenerationCmd(content))
 			a.generation = nil
 		} else if content != "" && a.session != nil {
 			a.session.AddAssistant(content)
+			sessionChanged = true
 		}
 
-		// Auto-checkpoint after every completed AI response.
-		a.autoCheckpoint()
+		// Skip the no-op checkpoint when this turn produced no new
+		// conversation bytes (empty AI response or generation stream).
+		if sessionChanged {
+			cmds = append(cmds, a.autoCheckpointCmd())
+		}
 
 		a.endStream()
 		a.streamBuf.Reset()
 		a.streamCh = nil
 		a.streamToolUsed = false
-		a.intakeJustCompleted = false
 		a.followUpAttempted = false
-		return a, nil
+		return a, tea.Batch(cmds...)
 	}
 
 	// Continue reading from the stream.
@@ -670,150 +739,141 @@ func (a *App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 }
 
 // handleToolUse processes a tool call from the AI during streaming.
+// The intake persistence runs async via processIntakeToolUseCmd, but
+// is chained with tea.Sequence so the next chunk read does not start
+// until intakeToolProcessedMsg has landed. Reading the next chunk
+// concurrently would let message_stop arrive before the Tools-clearing
+// handler runs, firing the follow-up branch with stale tools and
+// pushing the AI back into intake mode the moment it completes; it
+// would also let two update_intake calls race on the same baseline.
+// The 64-chunk channel buffer (ai/stream.go) absorbs the brief pause
+// while the write lands.
 func (a *App) handleToolUse(msg ToolUseMsg) (tea.Model, tea.Cmd) {
 	a.streamToolUsed = true
+	var intakeCmd tea.Cmd
 	if msg.ToolName == "update_intake" {
-		if a.processIntakeToolUse(msg.ToolInput) {
-			a.intakeJustCompleted = true
-
-			// Transition session out of intake mode so subsequent
-			// messages don't restart the intake flow.
-			if a.session != nil {
-				a.session.Tools = nil
-			}
-
-			cmd := "/generate prd"
-			if a.ctx != nil && a.ctx.FeatureSlug != "" {
-				cmd = "/generate spec"
-			}
-			a.chatView.AddMessage(ChatMessage{
-				Role:    RoleSystem,
-				Content: fmt.Sprintf(
-					"✓ All intake fields resolved.\n\n"+
-						"Next steps:\n"+
-						"  • %s — generate the first artifact\n"+
-						"  • Keep talking — refine answers, explore competitors, or dig into edge cases\n"+
-						"  • /feature new <name> — drill into a specific feature",
-					cmd,
-				),
-			})
-		}
-		a.refreshContextBarTag()
+		intakeCmd = a.processIntakeToolUseCmd(msg.ToolInput)
 	}
-	// Continue reading from the stream.
+	var nextChunk tea.Cmd
 	if a.streamCh != nil {
-		return a, waitForStreamChunk(a.streamCh)
+		nextChunk = waitForStreamChunk(a.streamCh)
+	}
+	switch {
+	case intakeCmd != nil && nextChunk != nil:
+		return a, tea.Sequence(intakeCmd, nextChunk)
+	case intakeCmd != nil:
+		return a, intakeCmd
+	case nextChunk != nil:
+		return a, nextChunk
 	}
 	return a, nil
 }
 
-// completeGeneration writes the artifact file and records it in the DB.
-func (a *App) completeGeneration(content string) {
+// completeGenerationCmd returns a tea.Cmd that writes the artifact
+// file and records it in the DB off the Update goroutine. Inputs are
+// snapshotted at call time so a later /generate that reassigns
+// a.generation does not race with the in-flight write. The result is
+// surfaced as a generationCompletedMsg.
+func (a *App) completeGenerationCmd(content string) tea.Cmd {
 	gen := a.generation
 	if gen == nil || content == "" {
-		return
+		return nil
 	}
+	store := a.store
+	bgCtx := a.bgCtx
 
-	wordCount, err := WriteArtifact(gen.BasePath, gen.RelativePath, content)
-	if err != nil {
-		a.chatView.AddMessage(ChatMessage{
-			Role:    RoleSystem,
-			Content: "✗ Failed to write artifact: " + err.Error(),
-		})
-		return
+	basePath := gen.BasePath
+	relPath := gen.RelativePath
+	productID := gen.ProductID
+	featureID := gen.FeatureID
+	artifactType := gen.ArtifactType
+	title := gen.Title
+
+	return func() tea.Msg {
+		wordCount, err := WriteArtifact(basePath, relPath, content)
+		if err != nil {
+			return generationCompletedMsg{
+				basePath: basePath, relPath: relPath,
+				failedAt: "write", err: err,
+			}
+		}
+		if _, err := store.RecordArtifact(bgCtx, productID, featureID, artifactType, title, relPath); err != nil {
+			return generationCompletedMsg{
+				basePath: basePath, relPath: relPath,
+				failedAt: "record", err: err,
+			}
+		}
+		return generationCompletedMsg{
+			basePath: basePath, relPath: relPath,
+			wordCount: wordCount,
+		}
 	}
-
-	// Record in DB.
-	_, err = a.store.RecordArtifact(
-		context.Background(),
-		gen.ProductID,
-		gen.FeatureID,
-		gen.ArtifactType,
-		gen.Title,
-		gen.RelativePath,
-	)
-	if err != nil {
-		a.chatView.AddMessage(ChatMessage{
-			Role:    RoleSystem,
-			Content: "✗ Failed to record artifact: " + err.Error(),
-		})
-		return
-	}
-
-	// Artifact confirmation.
-	a.chatView.AddMessage(ChatMessage{
-		Role:    RoleArtifact,
-		Content: fmt.Sprintf("↳ %s/%s   %d words · generated", gen.BasePath, gen.RelativePath, wordCount),
-	})
 }
 
-// processIntakeToolUse merges tool output into the intake data and persists it.
-// It returns true if intake is now complete (all required fields resolved).
-func (a *App) processIntakeToolUse(toolInput string) bool {
-	ctx := context.Background()
-
+// processIntakeToolUseCmd returns a tea.Cmd that merges the AI's tool
+// output into the persisted intake data off the Update goroutine.
+// Result lands as an intakeToolProcessedMsg. Returns nil (with an
+// inline chat warning) when there's no active product to update.
+func (a *App) processIntakeToolUseCmd(toolInput string) tea.Cmd {
 	if a.ctx == nil || a.ctx.ProductSlug == "" {
 		a.intakeWarn("no active product")
-		return false
+		return nil
 	}
 
-	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
-	if err != nil {
-		a.intakeWarn(fmt.Sprintf("load product: %v", err))
-		return false
-	}
-	if p == nil {
-		a.intakeWarn(fmt.Sprintf("product %q not found", a.ctx.ProductSlug))
-		return false
-	}
+	productSlug := a.ctx.ProductSlug
+	featureSlug := a.ctx.FeatureSlug
+	store := a.store
+	bgCtx := a.bgCtx
 
-	// Track whether intake was already complete before this update.
-	var existing ai.IntakeData
-	if len(p.IntakeData) > 0 {
-		if err := json.Unmarshal(p.IntakeData, &existing); err != nil {
-			a.intakeWarn(fmt.Sprintf("parse intake data: %v", err))
-			return false
-		}
-	}
-	wasComplete := existing.IsProductComplete()
-
-	merged, err := ai.MergeIntakeData(&existing, json.RawMessage(toolInput))
-	if err != nil {
-		a.intakeWarn(fmt.Sprintf("merge intake data: %v", err))
-		return false
-	}
-
-	data, err := json.Marshal(merged)
-	if err != nil {
-		a.intakeWarn(fmt.Sprintf("marshal intake data: %v", err))
-		return false
-	}
-
-	if a.ctx.FeatureSlug != "" {
-		f, err := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
+	return func() tea.Msg {
+		p, err := store.GetProduct(bgCtx, productSlug)
 		if err != nil {
-			a.intakeWarn(fmt.Sprintf("load feature: %v", err))
-			return false
+			return intakeToolProcessedMsg{err: fmt.Errorf("load product: %w", err)}
 		}
-		if f == nil {
-			a.intakeWarn(fmt.Sprintf("feature %q not found", a.ctx.FeatureSlug))
-			return false
+		if p == nil {
+			return intakeToolProcessedMsg{err: fmt.Errorf("product %q not found", productSlug)}
 		}
-		wasFeatureComplete := existing.IsFeatureComplete()
-		complete := merged.IsProductComplete() && merged.IsFeatureComplete()
-		if err := a.store.UpdateFeatureIntake(ctx, f.ID, data, complete); err != nil {
-			a.intakeWarn(fmt.Sprintf("save feature intake: %v", err))
-			return false
-		}
-		return complete && !wasFeatureComplete
-	}
 
-	complete := merged.IsProductComplete()
-	if err := a.store.UpdateProductIntake(ctx, a.ctx.ProductSlug, data, complete); err != nil {
-		a.intakeWarn(fmt.Sprintf("save product intake: %v", err))
-		return false
+		var existing ai.IntakeData
+		if len(p.IntakeData) > 0 {
+			if err := json.Unmarshal(p.IntakeData, &existing); err != nil {
+				return intakeToolProcessedMsg{err: fmt.Errorf("parse intake data: %w", err)}
+			}
+		}
+		wasProductComplete := existing.IsProductComplete()
+
+		merged, err := ai.MergeIntakeData(&existing, json.RawMessage(toolInput))
+		if err != nil {
+			return intakeToolProcessedMsg{err: fmt.Errorf("merge intake data: %w", err)}
+		}
+
+		data, err := json.Marshal(merged)
+		if err != nil {
+			return intakeToolProcessedMsg{err: fmt.Errorf("marshal intake data: %w", err)}
+		}
+
+		if featureSlug != "" {
+			f, err := store.GetFeature(bgCtx, p.ID, featureSlug)
+			if err != nil {
+				return intakeToolProcessedMsg{err: fmt.Errorf("load feature: %w", err)}
+			}
+			if f == nil {
+				return intakeToolProcessedMsg{err: fmt.Errorf("feature %q not found", featureSlug)}
+			}
+			wasFeatureComplete := existing.IsFeatureComplete()
+			complete := merged.IsProductComplete() && merged.IsFeatureComplete()
+			if err := store.UpdateFeatureIntake(bgCtx, f.ID, data, complete); err != nil {
+				return intakeToolProcessedMsg{err: fmt.Errorf("save feature intake: %w", err)}
+			}
+			return intakeToolProcessedMsg{justCompleted: complete && !wasFeatureComplete}
+		}
+
+		complete := merged.IsProductComplete()
+		if err := store.UpdateProductIntake(bgCtx, productSlug, data, complete); err != nil {
+			return intakeToolProcessedMsg{err: fmt.Errorf("save product intake: %w", err)}
+		}
+		return intakeToolProcessedMsg{justCompleted: complete && !wasProductComplete}
 	}
-	return complete && !wasComplete
 }
 
 // refreshContextBarTag recomputes the context bar status tag from the current
@@ -851,20 +911,27 @@ func (a *App) intakeWarn(msg string) {
 	})
 }
 
-// autoCheckpoint saves the current conversation state if a session is active.
-// Called automatically after each completed AI response to prevent data loss.
-func (a *App) autoCheckpoint() {
+// autoCheckpointCmd returns a tea.Cmd that saves the current
+// conversation state off the Update goroutine. Called after each
+// completed AI response to prevent data loss. Marshalling runs
+// synchronously so the saved bytes reflect the session at end-of-turn
+// rather than whatever it looks like when the goroutine actually runs.
+// A marshal failure means a corrupt in-memory session — programmer
+// error, not user-actionable — and is silently dropped.
+func (a *App) autoCheckpointCmd() tea.Cmd {
 	if a.session == nil || a.dbSession == nil {
-		return
+		return nil
 	}
-
 	data, err := a.session.MarshalMessages()
 	if err != nil {
-		return
+		return nil
 	}
-
-	if _, err := a.store.SaveCheckpoint(a.bgCtx, a.dbSession.ID, "auto", data); err != nil {
-		a.checkpointWarn(err)
+	sessID := a.dbSession.ID
+	store := a.store
+	bgCtx := a.bgCtx
+	return func() tea.Msg {
+		_, err := store.SaveCheckpoint(bgCtx, sessID, "auto", data)
+		return checkpointSavedMsg{err: err}
 	}
 }
 

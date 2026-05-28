@@ -17,6 +17,7 @@ import (
 func setupExportApp(t *testing.T) (*App, string) {
 	t.Helper()
 	app := newTestApp(t)
+	app.globalCfg = &config.GlobalConfig{}
 
 	// Create product with complete intake.
 	p, _ := app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
@@ -100,9 +101,21 @@ func TestExportJiraSuccess(t *testing.T) {
 	if result.Err != nil {
 		t.Fatalf("unexpected error: %v", result.Err)
 	}
-	msg := result.ChatMessages[0].Content
-	if !strings.Contains(msg, "Created") {
-		t.Errorf("expected 'Created' in output: %q", msg)
+	// The dispatcher now returns immediately with an "Exporting…" status
+	// and a Cmd that runs the HTTP loop. Drive the Cmd here so the test
+	// still exercises the actual Jira round-trip.
+	if got := result.ChatMessages[0].Content; !strings.Contains(got, "Exporting") {
+		t.Errorf("expected initial status to mention 'Exporting', got: %q", got)
+	}
+	if result.Cmd == nil {
+		t.Fatal("expected a Cmd to run the Jira HTTP loop")
+	}
+	exported, ok := result.Cmd().(jiraExportCompletedMsg)
+	if !ok {
+		t.Fatalf("expected jiraExportCompletedMsg, got %T", result.Cmd())
+	}
+	if !strings.Contains(exported.summary, "Created") {
+		t.Errorf("expected 'Created' in summary: %q", exported.summary)
 	}
 }
 
@@ -132,6 +145,7 @@ func TestExportJiraNoConfig(t *testing.T) {
 
 func TestExportJiraNoStories(t *testing.T) {
 	app := newTestApp(t)
+	app.globalCfg = &config.GlobalConfig{}
 	p, _ := app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
 	app.store.CreateFeature(ctx(), p.ID, "auth", "Auth", "")
 	app.ctx.ProductSlug = "skycap"

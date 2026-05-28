@@ -50,6 +50,13 @@ func OpenSQLCipher(path, hexKey string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open encrypted database: %w", scrub(err))
 	}
+	// Pin to one connection so the PRAGMA foreign_keys statement below
+	// (which is connection-scoped) actually applies to every query, not
+	// just whichever conn the pool happened to open first. See OpenSQLite
+	// for the longer rationale. The SQLCipher key, page size, and busy
+	// timeout don't need this guard — they ride along in the DSN and the
+	// driver applies them on every new connection.
+	db.SetMaxOpenConns(1)
 
 	if _, err := db.Exec("SELECT count(*) FROM sqlite_master"); err != nil {
 		db.Close()

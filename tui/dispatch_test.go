@@ -8,9 +8,28 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mwistrand/skycap/ai"
 	"github.com/mwistrand/skycap/config"
 	"github.com/mwistrand/skycap/db"
 )
+
+// stubProvider is a no-op ai.Provider used to drive applyCommandResult's
+// StreamRequest branch in tests without hitting a real API.
+type stubProvider struct{}
+
+func (stubProvider) Complete(context.Context, ai.CompletionRequest) (string, error) {
+	return "", nil
+}
+func (stubProvider) Stream(context.Context, ai.CompletionRequest) (<-chan ai.StreamChunk, error) {
+	ch := make(chan ai.StreamChunk)
+	close(ch)
+	return ch, nil
+}
+func (stubProvider) StreamWithRetry(ctx context.Context, req ai.CompletionRequest) (<-chan ai.StreamChunk, error) {
+	return stubProvider{}.Stream(ctx, req)
+}
+func (stubProvider) Validate(context.Context) error                  { return nil }
+func (stubProvider) ListModels(context.Context) ([]ai.ModelInfo, error) { return nil, nil }
 
 func ctx() context.Context { return context.Background() }
 
@@ -29,7 +48,10 @@ func newTestApp(t *testing.T) *App {
 	store := db.NewSQLiteStore(database)
 	appCtx := &config.AppContext{}
 
-	app := NewApp(context.Background(), appCtx, store, &config.GlobalConfig{}, nil)
+	// Pass nil for globalCfg to prevent AI client creation from picking up
+	// API keys from env/keychain. Tests can set app.globalCfg and app.aiClient
+	// explicitly if needed.
+	app := NewApp(context.Background(), appCtx, store, nil, nil)
 	app.width = 80
 	app.height = 24
 	app.layout()
@@ -792,6 +814,7 @@ func TestResetEmptyDatabase(t *testing.T) {
 
 func TestProviderNoArgs(t *testing.T) {
 	app := newTestApp(t)
+	app.globalCfg = &config.GlobalConfig{}
 	app.globalCfg.Anthropic.APIKey = "test-key"
 
 	result, handled := app.tryDispatchCommand("/provider")
@@ -812,6 +835,7 @@ func TestProviderNoArgs(t *testing.T) {
 
 func TestProviderUnknown(t *testing.T) {
 	app := newTestApp(t)
+	app.globalCfg = &config.GlobalConfig{}
 
 	result, _ := app.tryDispatchCommand("/provider foobar")
 	if result.Err == nil {
@@ -823,7 +847,10 @@ func TestProviderUnknown(t *testing.T) {
 }
 
 func TestProviderNoAPIKey(t *testing.T) {
+	t.Setenv("SKYCAP_OPENAI_API_KEY", "")
+
 	app := newTestApp(t)
+	app.globalCfg = &config.GlobalConfig{}
 
 	result, _ := app.tryDispatchCommand("/provider openai")
 	if result.Err == nil {
@@ -836,6 +863,7 @@ func TestProviderNoAPIKey(t *testing.T) {
 
 func TestProviderSwitchWithDefaultModel(t *testing.T) {
 	app := newTestApp(t)
+	app.globalCfg = &config.GlobalConfig{}
 	app.globalCfg.OpenAI.APIKey = "sk-test"
 	app.globalCfg.OpenAI.Model = "gpt-4o"
 
@@ -856,6 +884,7 @@ func TestProviderSwitchWithDefaultModel(t *testing.T) {
 
 func TestProviderSwitchWithoutDefaultModel(t *testing.T) {
 	app := newTestApp(t)
+	app.globalCfg = &config.GlobalConfig{}
 	app.globalCfg.OpenAI.APIKey = "sk-test"
 	// No default model for OpenAI.
 
@@ -876,6 +905,7 @@ func TestProviderSwitchWithoutDefaultModel(t *testing.T) {
 
 func TestProviderSwitchOllama(t *testing.T) {
 	app := newTestApp(t)
+	app.globalCfg = &config.GlobalConfig{}
 	app.globalCfg.Ollama.Model = "llama3.2"
 
 	result, _ := app.tryDispatchCommand("/provider ollama")
@@ -1293,6 +1323,155 @@ func TestSessionRecapNoCheckpoint(t *testing.T) {
 	}
 	if !strings.Contains(result.Err.Error(), "no checkpoints") {
 		t.Errorf("expected no checkpoints error, got: %v", result.Err)
+	}
+}
+
+// TestApplyCommandResult_StreamAndContextBothApplied guards a regression:
+// /product new returns a CommandResult with both SetProduct AND
+// StreamRequest. A prior applyCommandResult ordering returned early on
+// StreamRequest and silently dropped SetProduct, so the intake tool
+// callbacks fired against an empty a.ctx.ProductSlug and every intake
+// update was discarded.
+func TestApplyCommandResult_StreamAndContextBothApplied(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	app := newTestApp(t)
+	app.aiClient = stubProvider{}
+	app.activeModel = "stub-model"
+
+	result, handled := app.tryDispatchCommand("/product new MyApp")
+	if !handled {
+		t.Fatal("expected /product new to be handled")
+	}
+	if result.Err != nil {
+		t.Fatalf("unexpected error: %v", result.Err)
+	}
+	if result.SetProduct == nil {
+		t.Fatal("expected SetProduct in result")
+	}
+	if result.StreamRequest == nil {
+		t.Fatal("expected StreamRequest in result (this test only exercises the dual-effect path)")
+	}
+
+	app.applyCommandResult(result)
+
+	if app.ctx.ProductSlug != "myapp" {
+		t.Errorf("ProductSlug = %q, want %q — SetProduct was dropped when StreamRequest was also set", app.ctx.ProductSlug, "myapp")
+	}
+}
+
+// TestAutoCheckpointCmd_RunsAsyncAndReturnsResult guards C2: the
+// auto-checkpoint write used to run inline on the Bubble Tea Update
+// goroutine, freezing the TUI for the duration of a slow fsync. The
+// helper must now return a tea.Cmd that performs the I/O off-loop and
+// surfaces success/failure via checkpointSavedMsg.
+func TestAutoCheckpointCmd_RunsAsyncAndReturnsResult(t *testing.T) {
+	app := newTestApp(t)
+
+	p, _ := app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.ctx.ProductSlug = "skycap"
+	sess, err := app.store.CreateSession(ctx(), p.ID, nil, "intake")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	app.dbSession = sess
+	app.session = &ai.ConversationSession{
+		SystemPrompt: "test",
+		Messages:     []ai.Message{{Role: "user", Content: "hi"}},
+	}
+
+	cmd := app.autoCheckpointCmd()
+	if cmd == nil {
+		t.Fatal("autoCheckpointCmd returned nil despite session+dbSession being set")
+	}
+	out, ok := cmd().(checkpointSavedMsg)
+	if !ok {
+		t.Fatalf("cmd returned %T, want checkpointSavedMsg", cmd())
+	}
+	if out.err != nil {
+		t.Fatalf("checkpoint save returned error: %v", out.err)
+	}
+
+	cp, err := app.store.GetLatestCheckpoint(ctx(), sess.ID)
+	if err != nil {
+		t.Fatalf("GetLatestCheckpoint: %v", err)
+	}
+	if cp == nil {
+		t.Fatal("expected a checkpoint row after the cmd ran")
+	}
+}
+
+// TestProcessIntakeToolUseCmd_RunsAsyncAndReturnsResult guards the same
+// principle for the intake-tool merge. Previously the 2 reads + 1 write
+// per tool call ran inline on every conversation turn that emitted one.
+func TestProcessIntakeToolUseCmd_RunsAsyncAndReturnsResult(t *testing.T) {
+	app := newTestApp(t)
+	app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.ctx.ProductSlug = "skycap"
+
+	// A non-completing update: one field set, others still missing.
+	toolInput := `{"problem_statement": "P"}`
+	cmd := app.processIntakeToolUseCmd(toolInput)
+	if cmd == nil {
+		t.Fatal("processIntakeToolUseCmd returned nil despite valid preconditions")
+	}
+	out, ok := cmd().(intakeToolProcessedMsg)
+	if !ok {
+		t.Fatalf("cmd returned %T, want intakeToolProcessedMsg", cmd())
+	}
+	if out.err != nil {
+		t.Fatalf("intake processing returned error: %v", out.err)
+	}
+	if out.justCompleted {
+		t.Error("justCompleted = true on a partial update")
+	}
+
+	// Confirm the write actually landed.
+	p, _ := app.store.GetProduct(ctx(), "skycap")
+	if !strings.Contains(string(p.IntakeData), `"problem_statement":"P"`) {
+		t.Errorf("intake_data not persisted; got %s", string(p.IntakeData))
+	}
+}
+
+// TestCompleteGenerationCmd_RunsAsyncAndReturnsResult guards the same
+// for /generate artifact writes — used to run filesystem fsync + DB
+// write inline on every completed generation.
+func TestCompleteGenerationCmd_RunsAsyncAndReturnsResult(t *testing.T) {
+	app := newTestApp(t)
+	p, _ := app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	app.ctx.ProductSlug = "skycap"
+
+	tmp := t.TempDir()
+	app.generation = &GenerationMeta{
+		ArtifactType: "prd",
+		BasePath:     tmp,
+		RelativePath: "product.prd.md",
+		Title:        "PRD",
+		ProductID:    p.ID,
+	}
+
+	cmd := app.completeGenerationCmd("# PRD\n\nhello")
+	if cmd == nil {
+		t.Fatal("completeGenerationCmd returned nil")
+	}
+	out, ok := cmd().(generationCompletedMsg)
+	if !ok {
+		t.Fatalf("cmd returned %T, want generationCompletedMsg", cmd())
+	}
+	if out.failedAt != "" || out.err != nil {
+		t.Fatalf("generation failed: stage=%q err=%v", out.failedAt, out.err)
+	}
+	if out.wordCount == 0 {
+		t.Error("wordCount should be > 0 for non-empty content")
+	}
+
+	// File and DB row both present.
+	if _, err := os.Stat(filepath.Join(tmp, "product.prd.md")); err != nil {
+		t.Errorf("artifact file not written: %v", err)
+	}
+	arts, _ := app.store.ListArtifacts(ctx(), p.ID, nil)
+	if len(arts) != 1 || arts[0].Type != "prd" {
+		t.Errorf("expected 1 prd artifact, got %d (%+v)", len(arts), arts)
 	}
 }
 

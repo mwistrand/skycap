@@ -325,3 +325,59 @@ func assertUserVersion(t *testing.T, db *sql.DB, want int) {
 		t.Errorf("user_version = %d, want %d", got, want)
 	}
 }
+
+// TestOpenSQLite_PoolPinnedToSingleConnection guards the design
+// invariant the FK enforcement strategy relies on. PRAGMA foreign_keys
+// is connection-scoped — if `database/sql` ever opens a second pool
+// connection without re-issuing the pragma, FK cascades silently turn
+// into orphan rows. Removing SetMaxOpenConns(1) from OpenSQLite is
+// therefore a load-bearing change; this test makes that explicit.
+func TestOpenSQLite_PoolPinnedToSingleConnection(t *testing.T) {
+	d, err := OpenSQLite(":memory:")
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	defer d.Close()
+
+	if got := d.Stats().MaxOpenConnections; got != 1 {
+		t.Errorf("MaxOpenConnections = %d, want 1; PRAGMA foreign_keys is per-conn and a multi-conn pool drops the enforcement guarantee", got)
+	}
+}
+
+// TestOpenSQLite_ForeignKeysEnforced verifies that the single connection
+// the pool hands out actually has foreign_keys=ON applied — both via the
+// pragma readback and via a failing INSERT against a missing parent row.
+// This is the end-to-end consequence of TestOpenSQLite_PoolPinnedToSingleConnection.
+func TestOpenSQLite_ForeignKeysEnforced(t *testing.T) {
+	d, err := OpenSQLite(":memory:")
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	defer d.Close()
+
+	if err := Migrate(d); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	var fk int
+	if err := d.QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil {
+		t.Fatalf("read PRAGMA foreign_keys: %v", err)
+	}
+	if fk != 1 {
+		t.Errorf("PRAGMA foreign_keys = %d, want 1", fk)
+	}
+
+	// End-to-end: with FK enforcement on, an INSERT into features with a
+	// non-existent product_id must fail. Without FK enforcement (the
+	// pre-fix multi-conn case), it would silently succeed.
+	_, err = d.Exec(
+		`INSERT INTO features (id, product_id, slug, name) VALUES (?, ?, ?, ?)`,
+		"f-1", "no-such-product", "slug", "name",
+	)
+	if err == nil {
+		t.Fatal("expected FK violation on insert with bad product_id, got nil")
+	}
+	if !strings.Contains(strings.ToUpper(err.Error()), "FOREIGN KEY") {
+		t.Errorf("expected FK error, got: %v", err)
+	}
+}

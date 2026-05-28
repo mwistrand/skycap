@@ -20,12 +20,17 @@ type ToolUseMsg struct {
 	ToolInput string
 }
 
+// errStreamEndedEarly is returned when the chunk channel closes before
+// any message_stop or error chunk. handleStreamToken's error branch
+// refuses to commit the accumulated buffer as a completed turn.
+var errStreamEndedEarly = errors.New("stream ended before completion")
+
 // waitForStreamChunk returns a tea.Cmd that reads one chunk from the stream.
 func waitForStreamChunk(ch <-chan ai.StreamChunk) tea.Cmd {
 	return func() tea.Msg {
 		chunk, ok := <-ch
 		if !ok {
-			return StreamTokenMsg{Done: true}
+			return StreamTokenMsg{Err: errStreamEndedEarly}
 		}
 		switch chunk.Type {
 		case "content_block_delta":
