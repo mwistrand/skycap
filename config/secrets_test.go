@@ -2,7 +2,9 @@ package config
 
 import (
 	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zalando/go-keyring"
 )
@@ -124,6 +126,51 @@ func TestMigrateSecretsNoPlaintextIsNoop(t *testing.T) {
 	}
 	if len(migrated) != 0 {
 		t.Errorf("migrated = %v, want none", migrated)
+	}
+}
+
+// TestSecretsKeyringWedged_LatchesAfterTimeout guards C6 in the secrets
+// helpers. loadSecretsFromKeychain makes four sequential ReadSecret
+// calls per config load — without the latch, a wedged Secret Service
+// daemon would leak four goroutines per load (and any retry would
+// multiply that further). The latch caps the worst case at one parked
+// goroutine for the process lifetime.
+func TestSecretsKeyringWedged_LatchesAfterTimeout(t *testing.T) {
+	origGet := keyringGetFn
+	origTimeout := secretTimeout
+	t.Cleanup(func() {
+		keyringGetFn = origGet
+		secretTimeout = origTimeout
+		secretsKeyringWedged.Store(false)
+	})
+
+	secretTimeout = 20 * time.Millisecond
+
+	var callCount atomic.Int32
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	keyringGetFn = func(string, string) (string, error) {
+		callCount.Add(1)
+		<-hang
+		return "", nil
+	}
+
+	if _, err := ReadSecret("openai"); err == nil {
+		t.Fatal("expected timeout error from first ReadSecret, got nil")
+	}
+	if got := callCount.Load(); got != 1 {
+		t.Fatalf("after first call: callCount = %d, want 1", got)
+	}
+
+	start := time.Now()
+	if _, err := ReadSecret("openai"); err == nil {
+		t.Fatal("expected timeout error from second ReadSecret, got nil")
+	}
+	if elapsed := time.Since(start); elapsed >= secretTimeout {
+		t.Errorf("second ReadSecret took %s, expected fast-fail under %s — latch is not engaged", elapsed, secretTimeout)
+	}
+	if got := callCount.Load(); got != 1 {
+		t.Errorf("second ReadSecret spawned another goroutine (count=%d); the wedge latch must prevent further calls", got)
 	}
 }
 

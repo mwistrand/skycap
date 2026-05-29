@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -243,6 +244,65 @@ func TestOllamaDefaultBaseURL(t *testing.T) {
 	client := NewOllamaClient("", "")
 	if client.baseURL != DefaultOllamaBaseURL {
 		t.Errorf("baseURL = %q, want %q", client.baseURL, DefaultOllamaBaseURL)
+	}
+}
+
+// TestSanitizeOllamaBaseURL_StripsUserinfo guards S2. If a user configures
+// `http://user:pass@host:11434/`, the credentials must be stripped before
+// the URL is stored — otherwise they would propagate into every error
+// message produced by Stream/Complete/ListModels and from there into
+// chat output and slog logs.
+func TestSanitizeOllamaBaseURL_StripsUserinfo(t *testing.T) {
+	got, err := sanitizeOllamaBaseURL("http://user:pass@localhost:11434/")
+	if err != nil {
+		t.Fatalf("sanitizeOllamaBaseURL: %v", err)
+	}
+	if got != "http://localhost:11434" {
+		t.Errorf("sanitized URL = %q, want http://localhost:11434 — userinfo must be stripped and trailing slash trimmed", got)
+	}
+	for _, leaked := range []string{"user", "pass", "@"} {
+		if strings.Contains(got, leaked) {
+			t.Errorf("sanitized URL leaks credential substring %q: %q", leaked, got)
+		}
+	}
+}
+
+// TestSanitizeOllamaBaseURL_RejectsNonHTTPScheme guards S2's scheme
+// allow-list. Without it, a misconfigured config.toml entry like
+// `file:///etc/passwd` or `javascript:alert(1)` would be passed straight
+// through to http.NewRequest — at best causing confusing errors, at
+// worst opening unexpected scheme handling.
+func TestSanitizeOllamaBaseURL_RejectsNonHTTPScheme(t *testing.T) {
+	for _, raw := range []string{
+		"ftp://host:11434",
+		"file:///etc/passwd",
+		"javascript:alert(1)",
+		"",
+		"not a url at all",
+	} {
+		if _, err := sanitizeOllamaBaseURL(raw); err == nil {
+			t.Errorf("sanitizeOllamaBaseURL(%q) succeeded; expected rejection", raw)
+		}
+	}
+}
+
+// TestNewOllamaClient_FallsBackOnInvalidURL is the end-to-end S2 guard:
+// when the config holds a rejected URL, the constructed client must use
+// the default rather than carrying garbage forward into every request.
+func TestNewOllamaClient_FallsBackOnInvalidURL(t *testing.T) {
+	client := NewOllamaClient("", "ftp://not-allowed")
+	if client.baseURL != DefaultOllamaBaseURL {
+		t.Errorf("baseURL = %q, want fallback %q", client.baseURL, DefaultOllamaBaseURL)
+	}
+}
+
+// TestNewOllamaClient_StripsUserinfo is the end-to-end S2 guard for
+// credential stripping: the constructor must use the cleaned URL so the
+// stored baseURL never carries credentials forward.
+func TestNewOllamaClient_StripsUserinfo(t *testing.T) {
+	client := NewOllamaClient("", "http://secret:hunter2@localhost:11434")
+	if client.baseURL != "http://localhost:11434" {
+		t.Errorf("baseURL = %q, want http://localhost:11434 — credentials must not survive into the client", client.baseURL)
 	}
 }
 

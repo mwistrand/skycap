@@ -82,6 +82,9 @@ func (s *SQLiteStore) ListFeatures(ctx context.Context, productID string) ([]Fea
 
 // UpdateFeatureIntake sets the intake data and completion status for a feature.
 func (s *SQLiteStore) UpdateFeatureIntake(ctx context.Context, id string, data json.RawMessage, complete bool) error {
+	if err := validateIntakeJSON(data); err != nil {
+		return fmt.Errorf("update feature intake: %w", err)
+	}
 	result, err := s.db.ExecContext(ctx,
 		`UPDATE features SET intake_data = ?, intake_complete = ?, updated_at = ?
 		 WHERE id = ?`,

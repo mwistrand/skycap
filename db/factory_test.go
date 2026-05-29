@@ -145,6 +145,56 @@ func TestNew_BackupOnPendingMigration(t *testing.T) {
 	assertUserVersion(t, d, schemaVersion())
 }
 
+// TestNew_BackupFileIsOwnerOnly guards S7. VACUUM INTO writes through
+// the process umask, which is 0o022 on most Unix boxes — so without an
+// explicit chmod the snapshot would land world-readable. A plain-SQLite
+// backup of a Skycap database is a verbatim copy of every product,
+// feature, and conversation the user has ever recorded; it must inherit
+// the same owner-only access the dir already enforces.
+func TestNew_BackupFileIsOwnerOnly(t *testing.T) {
+	dir := t.TempDir()
+	dbFile := filepath.Join(dir, "skycap.db")
+
+	// Same seed pattern as TestNew_BackupOnPendingMigration: open once,
+	// then append a synthetic migration so the second open snapshots.
+	seed, _, err := New(Config{Backend: BackendSQLite, Path: dbFile})
+	if err != nil {
+		t.Fatalf("seed New: %v", err)
+	}
+	preVersion := schemaVersion()
+	if err := seed.Close(); err != nil {
+		t.Fatalf("close seed: %v", err)
+	}
+
+	orig := migrations
+	migrations = append([]Migration{}, migrations...)
+	migrations = append(migrations, Migration{
+		Version: preVersion + 1,
+		Up: func(tx *sql.Tx) error {
+			_, err := tx.Exec("ALTER TABLE products ADD COLUMN notes TEXT")
+			return err
+		},
+	})
+	t.Cleanup(func() { migrations = orig })
+
+	d, _, err := New(Config{Backend: BackendSQLite, Path: dbFile})
+	if err != nil {
+		t.Fatalf("New (with pending migration): %v", err)
+	}
+	defer d.Close()
+
+	backupPath := filepath.Join(dir, "backups", fmt.Sprintf("skycap.db.v%d.bak", preVersion))
+	info, err := os.Stat(backupPath)
+	if err != nil {
+		t.Fatalf("backup file at %s missing: %v", backupPath, err)
+	}
+	// Mask off type bits and assert owner-only. Anything wider than 0o600
+	// means the snapshot is readable by group/others on a multi-user box.
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Errorf("backup file mode = %#o, want %#o — VACUUM INTO inherits the umask; chmod is the fix", mode, 0o600)
+	}
+}
+
 // TestNew_NoBackupOnFreshInstall verifies the factory does not create
 // a backup file when there is no prior data to lose.
 func TestNew_NoBackupOnFreshInstall(t *testing.T) {

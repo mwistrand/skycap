@@ -81,6 +81,9 @@ func (s *SQLiteStore) ListProducts(ctx context.Context) ([]Product, error) {
 
 // UpdateProductIntake sets the intake data and completion status for a product.
 func (s *SQLiteStore) UpdateProductIntake(ctx context.Context, slug string, data json.RawMessage, complete bool) error {
+	if err := validateIntakeJSON(data); err != nil {
+		return fmt.Errorf("update product intake: %w", err)
+	}
 	result, err := s.db.ExecContext(ctx,
 		`UPDATE products SET intake_data = ?, intake_complete = ?, updated_at = ?
 		 WHERE slug = ?`,
@@ -92,6 +95,36 @@ func (s *SQLiteStore) UpdateProductIntake(ctx context.Context, slug string, data
 	n, _ := result.RowsAffected()
 	if n == 0 {
 		return fmt.Errorf("update product intake: product %q not found", slug)
+	}
+	return nil
+}
+
+// maxIntakeJSONSize caps the size of an intake payload at the DB-write
+// boundary. The intake schema is a fixed set of short-string fields, so
+// 64 KB is well above any legitimate payload while still cheap to keep
+// in a row and small enough that a runaway tool call can't blow up
+// either disk or the gate-check json.Unmarshal pass.
+const maxIntakeJSONSize = 64 * 1024
+
+// validateIntakeJSON enforces that intake payloads are non-empty JSON
+// objects within the size cap. The Store is the right validation point
+// because the data ultimately comes from AI tool calls (see processIntake
+// flow in tui/app.go) and the canonical "don't trust an external writer"
+// rule is the same one that justifies validateMessagesJSON for
+// checkpoint history.
+func validateIntakeJSON(data json.RawMessage) error {
+	if len(data) == 0 {
+		return errors.New("intake data is empty")
+	}
+	if len(data) > maxIntakeJSONSize {
+		return fmt.Errorf("intake data is %d bytes; max is %d", len(data), maxIntakeJSONSize)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return fmt.Errorf("intake data must be a JSON object: %w", err)
+	}
+	if obj == nil {
+		return errors.New("intake data must be a JSON object, got null")
 	}
 	return nil
 }

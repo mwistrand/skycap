@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -100,6 +101,70 @@ func TestJiraCreateIssueUnauthorized(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "401") {
 		t.Errorf("error = %q, expected 401", err.Error())
+	}
+}
+
+// TestJiraReadError_ScrubsEchoedAuthHeader guards S3. Some Jira 401
+// paths echo the inbound request (including the Authorization header)
+// in the error body. Without scrubbing, the basic-auth credential would
+// land in a chat error and the slog stream.
+func TestJiraReadError_ScrubsEchoedAuthHeader(t *testing.T) {
+	const email = "user@example.com"
+	const token = "supersecrettoken"
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Echo the inbound auth header back — exactly the leak path the
+		// audit calls out. Real Jira deployments behind certain proxies
+		// have been seen to do this on 401.
+		auth := r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"diagnostic":"received Authorization: ` + auth + `"}`))
+	}))
+	defer server.Close()
+
+	client := NewJiraClient(server.URL, email, token)
+	_, _, err := client.CreateIssue(context.Background(), "SKY", Story{Title: "test"})
+	if err == nil {
+		t.Fatal("expected error for 401")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, token) {
+		t.Errorf("error leaks raw token: %q", msg)
+	}
+	// The base64 credential we send (`base64(email:token)`) must not
+	// survive into the error either — that's what the scrubber pre-
+	// computes and substitutes for.
+	cred := base64.StdEncoding.EncodeToString([]byte(email + ":" + token))
+	if strings.Contains(msg, cred) {
+		t.Errorf("error leaks base64 credential %q: %q", cred, msg)
+	}
+	if !strings.Contains(msg, "[REDACTED]") {
+		t.Errorf("error should mark the redacted field: %q", msg)
+	}
+}
+
+// TestJiraReadError_TruncatesLongBody guards S3's secondary concern:
+// even with auth scrubbed, a chatty Jira 5xx body shouldn't be allowed
+// to dominate the chat transcript or a single slog line.
+func TestJiraReadError_TruncatesLongBody(t *testing.T) {
+	big := strings.Repeat("x", 4096)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		w.Write([]byte(big))
+	}))
+	defer server.Close()
+
+	client := NewJiraClient(server.URL, "u@x", "t")
+	_, _, err := client.CreateIssue(context.Background(), "SKY", Story{Title: "t"})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "truncated") {
+		t.Errorf("expected truncation marker in oversized error: %q", msg)
+	}
+	if len(msg) > 1024 {
+		t.Errorf("error length = %d, want bounded (< ~1k including prefix)", len(msg))
 	}
 }
 

@@ -37,10 +37,10 @@ func parseOllamaError(resp *http.Response) error {
 	}
 	if err := json.Unmarshal(body, &envelope); err == nil && envelope.Error.Message != "" {
 		ollamaErr.Type = envelope.Error.Type
-		ollamaErr.Message = envelope.Error.Message
+		ollamaErr.Message = truncateForErrorMessage(envelope.Error.Message)
 	} else {
 		ollamaErr.Type = http.StatusText(resp.StatusCode)
-		ollamaErr.Message = string(body)
+		ollamaErr.Message = truncateForErrorMessage(string(body))
 	}
 
 	return ollamaErr

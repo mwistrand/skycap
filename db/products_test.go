@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -116,6 +117,39 @@ func TestUpdateProductIntake(t *testing.T) {
 	}
 	if string(got.IntakeData) != string(data) {
 		t.Errorf("IntakeData = %s, want %s", got.IntakeData, data)
+	}
+}
+
+// TestUpdateProductIntake_RejectsInvalidPayloads guards S5. AI tool
+// calls are the upstream source of intake data, and the Store is the
+// last boundary before bytes hit disk. Without validation here, a
+// malformed or oversized payload (whether from an AI hallucination or a
+// future caller that bypasses MergeIntakeData) would land on disk and
+// later trip every gate check with "corrupt product intake data".
+func TestUpdateProductIntake_RejectsInvalidPayloads(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	if _, err := store.CreateProduct(ctx, "skycap", "Skycap", ""); err != nil {
+		t.Fatalf("CreateProduct: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		data json.RawMessage
+	}{
+		{"empty", json.RawMessage(``)},
+		{"null", json.RawMessage(`null`)},
+		{"array", json.RawMessage(`[{"problem_statement":"x"}]`)},
+		{"plain string", json.RawMessage(`"oops"`)},
+		{"not json", json.RawMessage(`not even close`)},
+		{"oversized", json.RawMessage(`{"problem_statement":"` + strings.Repeat("a", maxIntakeJSONSize) + `"}`)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := store.UpdateProductIntake(ctx, "skycap", tc.data, false); err == nil {
+				t.Errorf("UpdateProductIntake accepted %s payload; expected rejection at the DB-write boundary", tc.name)
+			}
+		})
 	}
 }
 

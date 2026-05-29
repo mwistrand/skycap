@@ -731,7 +731,6 @@ func (a *App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 		return a, tea.Batch(cmds...)
 	}
 
-	// Continue reading from the stream.
 	if a.streamCh != nil {
 		return a, waitForStreamChunk(a.streamCh)
 	}

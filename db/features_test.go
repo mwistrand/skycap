@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -150,6 +151,40 @@ func TestUpdateFeatureIntake(t *testing.T) {
 	}
 	if string(got.IntakeData) != string(data) {
 		t.Errorf("IntakeData = %s, want %s", got.IntakeData, data)
+	}
+}
+
+// TestUpdateFeatureIntake_RejectsInvalidPayloads is the S5 symmetry
+// guard for features. UpdateFeatureIntake must apply the same DB-write
+// boundary checks as UpdateProductIntake — otherwise a future refactor
+// that bypasses the product path could still corrupt feature rows.
+func TestUpdateFeatureIntake_RejectsInvalidPayloads(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	p, err := store.CreateProduct(ctx, "skycap", "Skycap", "")
+	if err != nil {
+		t.Fatalf("CreateProduct: %v", err)
+	}
+	f, err := store.CreateFeature(ctx, p.ID, "auth", "Auth", "")
+	if err != nil {
+		t.Fatalf("CreateFeature: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		data json.RawMessage
+	}{
+		{"empty", json.RawMessage(``)},
+		{"null", json.RawMessage(`null`)},
+		{"array", json.RawMessage(`[]`)},
+		{"oversized", json.RawMessage(`{"acceptance_criteria":"` + strings.Repeat("a", maxIntakeJSONSize) + `"}`)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := store.UpdateFeatureIntake(ctx, f.ID, tc.data, false); err == nil {
+				t.Errorf("UpdateFeatureIntake accepted %s payload; expected rejection", tc.name)
+			}
+		})
 	}
 }
 

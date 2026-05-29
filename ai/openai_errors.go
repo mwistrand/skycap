@@ -37,10 +37,10 @@ func parseOpenAIError(resp *http.Response) error {
 	}
 	if err := json.Unmarshal(body, &envelope); err == nil && envelope.Error.Message != "" {
 		oaiErr.Type = envelope.Error.Type
-		oaiErr.Message = envelope.Error.Message
+		oaiErr.Message = truncateForErrorMessage(envelope.Error.Message)
 	} else {
 		oaiErr.Type = http.StatusText(resp.StatusCode)
-		oaiErr.Message = string(body)
+		oaiErr.Message = truncateForErrorMessage(string(body))
 	}
 
 	return oaiErr

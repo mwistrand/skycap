@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"unicode/utf8"
 )
 
 // maxErrorBodySize bounds how much of an error response body we read
@@ -13,6 +14,30 @@ import (
 // otherwise inflate the process — 1 MB is far beyond any real error
 // payload and small enough to be a non-event.
 const maxErrorBodySize = 1 << 20
+
+// maxErrorMessageDisplay caps the size of the human-readable message
+// embedded in an APIError.Message. The 1 MB ingestion cap prevents
+// memory blowup; this much smaller cap prevents a chatty (or
+// adversarial) upstream from dominating a slog line, a chat error, or
+// a debug transcript. The full body has already been used for
+// classification by the time this runs.
+const maxErrorMessageDisplay = 512
+
+// truncateForErrorMessage returns s clipped to maxErrorMessageDisplay
+// with a trailing marker so it is obvious in logs that something was
+// cut. Returns s unchanged when no truncation is needed.
+func truncateForErrorMessage(s string) string {
+	if len(s) <= maxErrorMessageDisplay {
+		return s
+	}
+	// Back up to a rune boundary so the cut never leaves a mangled
+	// multi-byte sequence before the marker.
+	cut := maxErrorMessageDisplay
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…(truncated)"
+}
 
 // APIError represents an error response from the Anthropic API.
 type APIError struct {
@@ -45,10 +70,10 @@ func parseAPIError(resp *http.Response) error {
 	}
 	if err := json.Unmarshal(body, &envelope); err == nil && envelope.Error.Type != "" {
 		apiErr.Type = envelope.Error.Type
-		apiErr.Message = envelope.Error.Message
+		apiErr.Message = truncateForErrorMessage(envelope.Error.Message)
 	} else {
 		apiErr.Type = http.StatusText(resp.StatusCode)
-		apiErr.Message = string(body)
+		apiErr.Message = truncateForErrorMessage(string(body))
 	}
 
 	return apiErr

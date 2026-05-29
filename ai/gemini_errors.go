@@ -37,10 +37,10 @@ func parseGeminiError(resp *http.Response) error {
 	}
 	if err := json.Unmarshal(body, &envelope); err == nil && envelope.Error.Message != "" {
 		geminiErr.Type = envelope.Error.Type
-		geminiErr.Message = envelope.Error.Message
+		geminiErr.Message = truncateForErrorMessage(envelope.Error.Message)
 	} else {
 		geminiErr.Type = http.StatusText(resp.StatusCode)
-		geminiErr.Message = string(body)
+		geminiErr.Message = truncateForErrorMessage(string(body))
 	}
 
 	return geminiErr

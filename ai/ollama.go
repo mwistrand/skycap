@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -25,7 +29,11 @@ type OllamaClient struct {
 	httpClient *http.Client
 }
 
-// NewOllamaClient creates a new Ollama API client.
+// NewOllamaClient creates a new Ollama API client. The baseURL is
+// validated and cleaned via sanitizeOllamaBaseURL: an unparseable URL or
+// a scheme other than http/https falls back to DefaultOllamaBaseURL, and
+// any userinfo in the URL is stripped before storage so embedded
+// credentials never appear in error strings or logs.
 func NewOllamaClient(model, baseURL string) *OllamaClient {
 	if model == "" {
 		model = DefaultOllamaModel
@@ -33,9 +41,17 @@ func NewOllamaClient(model, baseURL string) *OllamaClient {
 	if baseURL == "" {
 		baseURL = DefaultOllamaBaseURL
 	}
+	clean, err := sanitizeOllamaBaseURL(baseURL)
+	if err != nil {
+		// Never log the raw URL — it may carry credentials. The cleaned
+		// value is empty on error, so the operator gets the rejection
+		// reason without seeing the offending input echoed back.
+		slog.Warn("invalid Ollama base URL; falling back to default", "reason", err.Error(), "fallback", DefaultOllamaBaseURL)
+		clean = DefaultOllamaBaseURL
+	}
 	return &OllamaClient{
 		model:   model,
-		baseURL: baseURL,
+		baseURL: clean,
 		httpClient: &http.Client{
 			Transport: &http.Transport{
 				DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
@@ -43,6 +59,33 @@ func NewOllamaClient(model, baseURL string) *OllamaClient {
 			},
 		},
 	}
+}
+
+// sanitizeOllamaBaseURL enforces the contract S2 calls out: only http
+// and https are accepted (no file://, ftp://, javascript:, etc.), any
+// userinfo segment is stripped so embedded credentials cannot reach
+// error messages or logs, and trailing slashes are trimmed so endpoint
+// concatenation does not produce double-slash paths that some servers
+// reject. Returns ("", err) on rejection.
+func sanitizeOllamaBaseURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("not a valid URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", fmt.Errorf("scheme %q not allowed (only http or https)", u.Scheme)
+	}
+	if u.Host == "" {
+		return "", errors.New("missing host")
+	}
+	u.User = nil
+	// endpoint() appends "/v1/chat/completions" to the stored baseURL, so
+	// any path/query a user pasted in (e.g. http://host:11434/v1) would
+	// otherwise produce a doubled path and a silent 404. Keep origin only.
+	u.Path = ""
+	u.RawQuery = ""
+	u.Fragment = ""
+	return strings.TrimRight(u.String(), "/"), nil
 }
 
 func (c *OllamaClient) endpoint() string {

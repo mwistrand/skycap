@@ -119,5 +119,14 @@ func backupBeforeMigrate(d *sql.DB, path string) error {
 	if _, err := d.Exec("VACUUM INTO ?", backupPath); err != nil {
 		return fmt.Errorf("snapshot to %s: %w", backupPath, err)
 	}
+	// VACUUM INTO writes with whatever umask the process started under
+	// (typically 0o644 → world-readable). The directory is locked down at
+	// 0o700, but on a multi-user box the backup itself could still leak —
+	// a plain-SQLite snapshot is a verbatim copy of every product the
+	// user has ever talked about. Explicit chmod tightens that to
+	// owner-only and matches the directory's intent.
+	if err := os.Chmod(backupPath, 0o600); err != nil {
+		return fmt.Errorf("chmod backup %s: %w", backupPath, err)
+	}
 	return nil
 }
