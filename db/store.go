@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"time"
 )
 
 // Store defines all data access operations. Implementations must be safe for
@@ -67,4 +68,23 @@ type Store interface {
 	UpdateJiraSync(ctx context.Context, issueID string) error
 	// GetArtifactByType returns a specific artifact by product, feature, and type.
 	GetArtifactByType(ctx context.Context, productID string, featureID *string, artifactType string) (*Artifact, error)
+
+	// CreateEvidenceSource records a product- or feature-level evidence source.
+	CreateEvidenceSource(ctx context.Context, productID string, featureID *string, reference string, sourceDate *time.Time, userSegment string) (*EvidenceSource, error)
+	// ListEvidenceSources returns sources for a product, optionally filtered by feature.
+	ListEvidenceSources(ctx context.Context, productID string, featureID *string) ([]EvidenceSource, error)
+	// RecordEvidencePassage stores an immutable passage from a source.
+	RecordEvidencePassage(ctx context.Context, sourceID, text string) (*EvidencePassage, error)
+	// ListEvidencePassages returns the original passages for a source.
+	ListEvidencePassages(ctx context.Context, sourceID string) ([]EvidencePassage, error)
+	// RecordEvidenceFinding stores an extracted quotation, observation, or inference.
+	RecordEvidenceFinding(ctx context.Context, sourceID string, passageID *string, kind, text string, accepted bool) (*EvidenceFinding, error)
+	// ListEvidenceFindings returns findings for a product, optionally filtered by feature.
+	ListEvidenceFindings(ctx context.Context, productID string, featureID *string) ([]EvidenceFinding, error)
+	// UpdateEvidenceFinding corrects a finding without changing its original text.
+	UpdateEvidenceFinding(ctx context.Context, id, text string, accepted bool) error
+	// LinkEvidenceFinding links a finding to an assumption or decision.
+	LinkEvidenceFinding(ctx context.Context, findingID, targetType, targetID, relation string) (*EvidenceLink, error)
+	// ListEvidenceLinks returns all links for a finding.
+	ListEvidenceLinks(ctx context.Context, findingID string) ([]EvidenceLink, error)
 }

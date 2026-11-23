@@ -52,6 +52,10 @@ var migrations = []Migration{
 		Version: 4,
 		Up:      applyListFilterIndexes,
 	},
+	{
+		Version: 5,
+		Up:      applyEvidenceSchema,
+	},
 }
 
 // init enforces the invariant Migrate relies on: migrations are in
@@ -318,6 +322,58 @@ var listFilterIndexStatements = []string{
 	`CREATE INDEX IF NOT EXISTS idx_artifacts_product_id ON artifacts(product_id, type)`,
 	`CREATE INDEX IF NOT EXISTS idx_artifacts_feature_id ON artifacts(feature_id, type)`,
 	`CREATE INDEX IF NOT EXISTS idx_jira_issues_artifact_id ON jira_issues(artifact_id)`,
+}
+
+func applyEvidenceSchema(tx *sql.Tx) error {
+	statements := []string{
+		`CREATE TABLE evidence_sources (
+			id           TEXT PRIMARY KEY,
+			product_id   TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+			feature_id   TEXT REFERENCES features(id) ON DELETE CASCADE,
+			reference    TEXT NOT NULL,
+			source_date  DATETIME,
+			user_segment TEXT,
+			created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE evidence_passages (
+			id         TEXT PRIMARY KEY,
+			source_id  TEXT NOT NULL REFERENCES evidence_sources(id) ON DELETE CASCADE,
+			text       TEXT NOT NULL,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE evidence_findings (
+			id            TEXT PRIMARY KEY,
+			source_id     TEXT NOT NULL REFERENCES evidence_sources(id) ON DELETE CASCADE,
+			passage_id    TEXT REFERENCES evidence_passages(id) ON DELETE SET NULL,
+			kind          TEXT NOT NULL CHECK (kind IN ('quotation', 'observation', 'inference')),
+			text          TEXT NOT NULL,
+			original_text TEXT NOT NULL,
+			accepted      BOOLEAN NOT NULL DEFAULT 0,
+			created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE evidence_links (
+			id          TEXT PRIMARY KEY,
+			finding_id  TEXT NOT NULL REFERENCES evidence_findings(id) ON DELETE CASCADE,
+			target_type TEXT NOT NULL CHECK (target_type IN ('assumption', 'decision')),
+			target_id   TEXT NOT NULL,
+			relation    TEXT NOT NULL CHECK (relation IN ('supports', 'contradicts', 'informs')),
+			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(finding_id, target_type, target_id, relation)
+		)`,
+		`CREATE INDEX idx_evidence_sources_product_id ON evidence_sources(product_id, feature_id, created_at)`,
+		`CREATE INDEX idx_evidence_sources_feature_id ON evidence_sources(feature_id, created_at)`,
+		`CREATE INDEX idx_evidence_passages_source_id ON evidence_passages(source_id, created_at)`,
+		`CREATE INDEX idx_evidence_findings_source_id ON evidence_findings(source_id, created_at)`,
+		`CREATE INDEX idx_evidence_findings_passage_id ON evidence_findings(passage_id)`,
+		`CREATE INDEX idx_evidence_links_finding_id ON evidence_links(finding_id)`,
+	}
+	for _, stmt := range statements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("create evidence schema: %w\nstatement: %s", err, stmt)
+		}
+	}
+	return nil
 }
 
 // baselineStatements is the v2 schema applied to a fresh database. Do

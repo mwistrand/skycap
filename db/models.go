@@ -80,3 +80,48 @@ type JiraIssue struct {
 	PushedAt     time.Time
 	LastSynced   sql.NullTime
 }
+
+// EvidenceSource is a source of product evidence, such as an interview note
+// or support report. FeatureID is NULL for product-level evidence.
+type EvidenceSource struct {
+	ID          string
+	ProductID   string
+	FeatureID   sql.NullString
+	Reference   string
+	SourceDate  sql.NullTime
+	UserSegment sql.NullString
+	CreatedAt   time.Time
+}
+
+// EvidencePassage is an immutable passage retained from an evidence source.
+type EvidencePassage struct {
+	ID        string
+	SourceID  string
+	Text      string
+	CreatedAt time.Time
+}
+
+// EvidenceFinding is a claim extracted from a source passage. OriginalText
+// remains unchanged when Text is corrected by the developer.
+type EvidenceFinding struct {
+	ID           string
+	SourceID     string
+	PassageID    sql.NullString
+	Kind         string
+	Text         string
+	OriginalText string
+	Accepted     bool
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// EvidenceLink connects a finding to a future-facing assumption or decision.
+// Target IDs are intentionally opaque until those records are introduced.
+type EvidenceLink struct {
+	ID         string
+	FindingID  string
+	TargetType string
+	TargetID   string
+	Relation   string
+	CreatedAt  time.Time
+}

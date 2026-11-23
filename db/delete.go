@@ -24,6 +24,10 @@ func (s *SQLiteStore) DeleteProduct(ctx context.Context, slug string) error {
 		label string
 		query string
 	}{
+		{"evidence links", `DELETE FROM evidence_links WHERE finding_id IN (SELECT id FROM evidence_findings WHERE source_id IN (SELECT id FROM evidence_sources WHERE product_id = ?))`},
+		{"evidence findings", `DELETE FROM evidence_findings WHERE source_id IN (SELECT id FROM evidence_sources WHERE product_id = ?)`},
+		{"evidence passages", `DELETE FROM evidence_passages WHERE source_id IN (SELECT id FROM evidence_sources WHERE product_id = ?)`},
+		{"evidence sources", `DELETE FROM evidence_sources WHERE product_id = ?`},
 		{"jira issues", `DELETE FROM jira_issues WHERE artifact_id IN (SELECT id FROM artifacts WHERE product_id = ?)`},
 		{"artifacts", `DELETE FROM artifacts WHERE product_id = ?`},
 		{"checkpoints", `DELETE FROM checkpoints WHERE session_id IN (SELECT id FROM sessions WHERE product_id = ?)`},
@@ -62,6 +66,10 @@ func (s *SQLiteStore) DeleteFeature(ctx context.Context, productID, slug string)
 		label string
 		query string
 	}{
+		{"evidence links", `DELETE FROM evidence_links WHERE finding_id IN (SELECT id FROM evidence_findings WHERE source_id IN (SELECT id FROM evidence_sources WHERE feature_id = ?))`},
+		{"evidence findings", `DELETE FROM evidence_findings WHERE source_id IN (SELECT id FROM evidence_sources WHERE feature_id = ?)`},
+		{"evidence passages", `DELETE FROM evidence_passages WHERE source_id IN (SELECT id FROM evidence_sources WHERE feature_id = ?)`},
+		{"evidence sources", `DELETE FROM evidence_sources WHERE feature_id = ?`},
 		{"jira issues", `DELETE FROM jira_issues WHERE artifact_id IN (SELECT id FROM artifacts WHERE feature_id = ?)`},
 		{"artifacts", `DELETE FROM artifacts WHERE feature_id = ?`},
 		{"checkpoints", `DELETE FROM checkpoints WHERE session_id IN (SELECT id FROM sessions WHERE feature_id = ?)`},
@@ -87,6 +95,10 @@ func (s *SQLiteStore) DeleteAll(ctx context.Context) error {
 	defer tx.Rollback()
 
 	tables := []string{
+		"evidence_links",
+		"evidence_findings",
+		"evidence_passages",
+		"evidence_sources",
 		"jira_issues",
 		"artifacts",
 		"checkpoints",
