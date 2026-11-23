@@ -89,4 +89,19 @@ type Store interface {
 	LinkEvidenceFinding(ctx context.Context, findingID, targetType, targetID, relation string) (*EvidenceLink, error)
 	// ListEvidenceLinks returns all links for a finding.
 	ListEvidenceLinks(ctx context.Context, findingID string) ([]EvidenceLink, error)
+
+	// CreateResearchPlan saves a feature-scoped research activity.
+	CreateResearchPlan(ctx context.Context, productID, featureID, decision, hypothesis, method, participantFit, procedure, prediction, decisionRule string, followUpAt *time.Time) (*ResearchPlan, error)
+	// GetLatestResearchPlan returns the most recently created plan for a feature.
+	GetLatestResearchPlan(ctx context.Context, featureID string) (*ResearchPlan, error)
+	// GetResearchPlan returns a plan by ID.
+	GetResearchPlan(ctx context.Context, planID string) (*ResearchPlan, error)
+	// ListResearchPlans returns all plans for a feature, newest first.
+	ListResearchPlans(ctx context.Context, featureID string) ([]ResearchPlan, error)
+	// ListResearchObservations returns observations in entry order.
+	ListResearchObservations(ctx context.Context, planID string) ([]ResearchObservation, error)
+	// RecordResearchObservation appends a manual observation and opens a planned review.
+	RecordResearchObservation(ctx context.Context, planID, text, source string, observedAt time.Time) (*ResearchObservation, error)
+	// ReviewResearchPlan records the developer's manual comparison to the prediction.
+	ReviewResearchPlan(ctx context.Context, planID, status, summary string) error
 }

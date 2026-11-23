@@ -125,3 +125,32 @@ type EvidenceLink struct {
 	Relation   string
 	CreatedAt  time.Time
 }
+
+// ResearchPlan records one manual learning activity for a feature.
+type ResearchPlan struct {
+	ID                   string
+	ProductID            string
+	FeatureID            string
+	Decision             string
+	Hypothesis           string
+	Method               string
+	ParticipantFit       string
+	Procedure            string
+	ObservablePrediction string
+	DecisionRule         string
+	Status               string
+	ReviewSummary        sql.NullString
+	FollowUpAt           sql.NullTime
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
+// ResearchObservation is a manual result supplied after a research activity.
+type ResearchObservation struct {
+	ID         string
+	PlanID     string
+	Text       string
+	Source     sql.NullString
+	ObservedAt time.Time
+	CreatedAt  time.Time
+}

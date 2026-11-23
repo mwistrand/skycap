@@ -69,6 +69,7 @@ skycap version
 | `/product <new\|open\|list\|info>` | Manage products |
 | `/feature <new\|open\|list\|info>` | Manage features within a product |
 | `/evidence <paste\|file\|url\|...>` | Import and review sourced evidence |
+| `/research <plan\|observe\|review\|history\|show>` | Plan and review feature research |
 | `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
@@ -85,6 +86,10 @@ Typing `/` in the prompt opens an autocomplete palette. Use the arrow keys to na
 ### Evidence notebook
 
 Stage pasted notes or a selected Markdown/text file with `/evidence paste <notes>` or `/evidence file <path>`. Skycap previews the exact material before `/evidence extract` sends it to the configured provider. Extracted quotations, observations, and inferences remain unaccepted until reviewed with `/evidence list`, `/evidence accept`, `/evidence correct`, or `/evidence discard`. `/evidence url <url>` stores a reference without retrieving it.
+
+### Research loop
+
+Start a feature research plan before intake is complete with `/research plan`. Save the method, participant fit, procedure, observable prediction, and decision rule before recording results. Use `/research observe`, `/research review`, `/research history`, and `/research show <plan-id>`; an inconclusive review remains unresolved but allows a follow-up activity. Interview guidance emphasizes recent behavior, workarounds, switching barriers, and avoiding leading questions.
 
 ### AI-guided intake
 

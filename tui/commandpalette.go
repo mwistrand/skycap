@@ -322,6 +322,17 @@ func defaultCommandRegistry() []CommandEntry {
 			},
 		},
 		{
+			Name:        "research",
+			Description: "Plan and review research",
+			Subcommands: []CommandEntry{
+				{Name: "plan", Description: "Save a research plan"},
+				{Name: "observe", Description: "Record an observation"},
+				{Name: "review", Description: "Review the prediction"},
+				{Name: "history", Description: "List prior research plans"},
+				{Name: "show", Description: "Show the active plan"},
+			},
+		},
+		{
 			Name:        "model",
 			Description: "Show, list, or switch models",
 			Subcommands: []CommandEntry{

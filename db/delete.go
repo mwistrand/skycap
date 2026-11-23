@@ -24,6 +24,8 @@ func (s *SQLiteStore) DeleteProduct(ctx context.Context, slug string) error {
 		label string
 		query string
 	}{
+		{"research observations", `DELETE FROM research_observations WHERE plan_id IN (SELECT id FROM research_plans WHERE feature_id IN (SELECT id FROM features WHERE product_id = ?))`},
+		{"research plans", `DELETE FROM research_plans WHERE feature_id IN (SELECT id FROM features WHERE product_id = ?)`},
 		{"evidence links", `DELETE FROM evidence_links WHERE finding_id IN (SELECT id FROM evidence_findings WHERE source_id IN (SELECT id FROM evidence_sources WHERE product_id = ?))`},
 		{"evidence findings", `DELETE FROM evidence_findings WHERE source_id IN (SELECT id FROM evidence_sources WHERE product_id = ?)`},
 		{"evidence passages", `DELETE FROM evidence_passages WHERE source_id IN (SELECT id FROM evidence_sources WHERE product_id = ?)`},
@@ -66,6 +68,8 @@ func (s *SQLiteStore) DeleteFeature(ctx context.Context, productID, slug string)
 		label string
 		query string
 	}{
+		{"research observations", `DELETE FROM research_observations WHERE plan_id IN (SELECT id FROM research_plans WHERE feature_id = ?)`},
+		{"research plans", `DELETE FROM research_plans WHERE feature_id = ?`},
 		{"evidence links", `DELETE FROM evidence_links WHERE finding_id IN (SELECT id FROM evidence_findings WHERE source_id IN (SELECT id FROM evidence_sources WHERE feature_id = ?))`},
 		{"evidence findings", `DELETE FROM evidence_findings WHERE source_id IN (SELECT id FROM evidence_sources WHERE feature_id = ?)`},
 		{"evidence passages", `DELETE FROM evidence_passages WHERE source_id IN (SELECT id FROM evidence_sources WHERE feature_id = ?)`},
@@ -95,6 +99,8 @@ func (s *SQLiteStore) DeleteAll(ctx context.Context) error {
 	defer tx.Rollback()
 
 	tables := []string{
+		"research_observations",
+		"research_plans",
 		"evidence_links",
 		"evidence_findings",
 		"evidence_passages",

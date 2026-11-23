@@ -122,6 +122,8 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 		return a.handleFeatureCmd(ctx, args)
 	case "evidence":
 		return a.handleEvidenceCmd(ctx, args)
+	case "research":
+		return a.handleResearchCmd(ctx, args)
 	case "status":
 		return a.handleStatusCmd(ctx)
 	case "session":
@@ -659,6 +661,180 @@ func (a *App) handleEvidenceCmd(ctx context.Context, args []string) *CommandResu
 	default:
 		return &CommandResult{Err: fmt.Errorf("unknown evidence command %q", args[0])}
 	}
+}
+
+// handleResearchCmd implements the smallest useful manual research loop. It
+// takes a decision rule before observations so enthusiasm cannot be mistaken
+// for evidence after the fact.
+func (a *App) handleResearchCmd(ctx context.Context, args []string) *CommandResult {
+	if len(args) == 0 || args[0] == "help" || args[0] == "methods" {
+		return sysMsg(researchHelp())
+	}
+	if a.ctx == nil || a.ctx.ProductSlug == "" {
+		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
+	}
+	p, feature, featureID, err := a.evidenceContext(ctx)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if feature == nil || featureID == nil {
+		return &CommandResult{Err: fmt.Errorf("/research requires an active feature — run /feature open <slug> first")}
+	}
+	switch args[0] {
+	case "plan":
+		if len(args) < 8 || len(args) > 9 {
+			return &CommandResult{Err: fmt.Errorf("usage: /research plan <method> <decision> <hypothesis> <participant-fit> <procedure> <prediction> <decision-rule> [YYYY-MM-DD]")}
+		}
+		var followUp *time.Time
+		if len(args) == 9 {
+			parsed, parseErr := time.Parse("2006-01-02", args[8])
+			if parseErr != nil {
+				return &CommandResult{Err: fmt.Errorf("follow-up date must use YYYY-MM-DD: %w", parseErr)}
+			}
+			followUp = &parsed
+		}
+		plan, err := a.store.CreateResearchPlan(ctx, p.ID, *featureID, args[2], args[3], args[1], args[4], args[5], args[6], args[7], followUp)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(formatResearchPlan(plan, nil))
+
+	case "show":
+		if len(args) > 2 {
+			return &CommandResult{Err: fmt.Errorf("usage: /research show [plan-id]")}
+		}
+		var plan *db.ResearchPlan
+		if len(args) == 2 {
+			plan, err = a.store.GetResearchPlan(ctx, args[1])
+		} else {
+			plan, err = a.store.GetLatestResearchPlan(ctx, *featureID)
+		}
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if plan != nil && plan.FeatureID != *featureID {
+			plan = nil
+		}
+		if plan == nil {
+			if len(args) == 2 {
+				return &CommandResult{Err: fmt.Errorf("research plan %q not found", args[1])}
+			}
+			return sysMsg("No research plan yet. Use /research plan ... to define the decision, hypothesis, method, and rule before collecting observations.")
+		}
+		observations, err := a.store.ListResearchObservations(ctx, plan.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(formatResearchPlan(plan, observations))
+
+	case "history":
+		if len(args) != 1 {
+			return &CommandResult{Err: fmt.Errorf("usage: /research history")}
+		}
+		plans, err := a.store.ListResearchPlans(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if len(plans) == 0 {
+			return sysMsg("No research plans yet. Use /research plan ... to define the first activity.")
+		}
+		var lines []string
+		for _, plan := range plans {
+			lines = append(lines, fmt.Sprintf("  %s [%s] %s — %s", plan.ID, plan.Status, plan.Method, truncate(plan.Decision, 100)))
+		}
+		return sysMsg("Research history (newest first):\n" + strings.Join(lines, "\n") + "\n\nUse /research show <plan-id> to inspect a plan and its observations.")
+
+	case "observe":
+		if len(args) < 2 || len(args) > 3 {
+			return &CommandResult{Err: fmt.Errorf("usage: /research observe <observation> [source]")}
+		}
+		plan, err := a.store.GetLatestResearchPlan(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if plan == nil {
+			return &CommandResult{Err: fmt.Errorf("no research plan — create one before recording observations")}
+		}
+		if _, err := a.store.RecordResearchObservation(ctx, plan.ID, args[1], optionalArg(args, 2), time.Now().UTC()); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg("Recorded observation. Add behavior, workaround, or task evidence where possible; enthusiasm alone does not establish demand. Use /research show to compare it with the saved prediction.")
+
+	case "review":
+		if len(args) < 3 {
+			return &CommandResult{Err: fmt.Errorf("usage: /research review <supports|does-not-support|inconclusive> <summary>")}
+		}
+		plan, err := a.store.GetLatestResearchPlan(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if plan == nil {
+			return &CommandResult{Err: fmt.Errorf("no research plan to review")}
+		}
+		observations, err := a.store.ListResearchObservations(ctx, plan.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if len(observations) == 0 {
+			return &CommandResult{Err: fmt.Errorf("record at least one observation before reviewing the plan")}
+		}
+		if err := a.store.ReviewResearchPlan(ctx, plan.ID, args[1], strings.Join(args[2:], " ")); err != nil {
+			return &CommandResult{Err: err}
+		}
+		if args[1] == "inconclusive" {
+			return sysMsg("Recorded an inconclusive review. The assumption remains unresolved; choose another learning action instead of treating it as demand.")
+		}
+		return sysMsg(fmt.Sprintf("Recorded review: %s. Use the observations and rule to inform the feature decision.", args[1]))
+
+	default:
+		return &CommandResult{Err: fmt.Errorf("unknown research command %q", args[0])}
+	}
+}
+
+func optionalArg(args []string, index int) string {
+	if len(args) > index {
+		return args[index]
+	}
+	return ""
+}
+
+func researchHelp() string {
+	return `Research loop (available before intake is complete)
+
+  /research plan <method> <decision> <hypothesis> <participant-fit> <procedure> <prediction> <decision-rule> [YYYY-MM-DD]
+    Methods: interview, existing-data, prototype-task, concierge-trial
+  /research observe <observation> [source]
+  /research review <supports|does-not-support|inconclusive> <summary>
+  /research history
+  /research show [plan-id]
+
+Method guide: interview = recent behavior and workarounds; existing-data = check a real usage record; prototype-task = watch a task on a small prototype; concierge-trial = manually deliver the proposed outcome.
+Interview prompts: ask about recent behavior, the current workaround, and switching barriers. Avoid leading questions such as “Would you use this?” Record what happened, not just enthusiasm.`
+}
+
+func formatResearchPlan(plan *db.ResearchPlan, observations []db.ResearchObservation) string {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Research plan [%s] — %s\n\n", plan.Status, plan.ID))
+	sb.WriteString(fmt.Sprintf("  Decision: %s\n  Hypothesis: %s\n  Method: %s\n  Participant fit: %s\n  Procedure: %s\n  Observable prediction: %s\n  Decision rule: %s\n", plan.Decision, plan.Hypothesis, plan.Method, plan.ParticipantFit, plan.Procedure, plan.ObservablePrediction, plan.DecisionRule))
+	if plan.FollowUpAt.Valid {
+		sb.WriteString("  Follow-up: " + plan.FollowUpAt.Time.Format("2006-01-02") + "\n")
+	}
+	if plan.ReviewSummary.Valid {
+		sb.WriteString("  Review: " + plan.ReviewSummary.String + "\n")
+	}
+	if len(observations) == 0 {
+		sb.WriteString("\n  Observations: none yet\n")
+		return sb.String()
+	}
+	sb.WriteString(fmt.Sprintf("\n  Observations (%d):\n", len(observations)))
+	for _, observation := range observations {
+		sb.WriteString(fmt.Sprintf("    • %s", observation.Text))
+		if observation.Source.Valid {
+			sb.WriteString(" [" + observation.Source.String + "]")
+		}
+		sb.WriteByte('\n')
+	}
+	return sb.String()
 }
 
 func (a *App) evidenceContext(ctx context.Context) (*db.Product, *db.Feature, *string, error) {
@@ -1675,6 +1851,8 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
   /product <new|open|list|info>   Manage products
   /feature <new|open|list|info>   Manage features
   /evidence <paste|file|url|...>  Import and review evidence
+  /research <plan|observe|review|history|show>
+                                  Plan and review feature research
   /provider [<name>]              Switch AI provider
   /model [list|<name>]            Show, list, or switch models
   /session <start|list|recap|checkpoint|resume|delete|history|reset>

@@ -56,6 +56,10 @@ var migrations = []Migration{
 		Version: 5,
 		Up:      applyEvidenceSchema,
 	},
+	{
+		Version: 6,
+		Up:      applyResearchSchema,
+	},
 }
 
 // init enforces the invariant Migrate relies on: migrations are in
@@ -371,6 +375,44 @@ func applyEvidenceSchema(tx *sql.Tx) error {
 	for _, stmt := range statements {
 		if _, err := tx.Exec(stmt); err != nil {
 			return fmt.Errorf("create evidence schema: %w\nstatement: %s", err, stmt)
+		}
+	}
+	return nil
+}
+
+func applyResearchSchema(tx *sql.Tx) error {
+	statements := []string{
+		`CREATE TABLE research_plans (
+			id                    TEXT PRIMARY KEY,
+			product_id            TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+			feature_id            TEXT NOT NULL REFERENCES features(id) ON DELETE CASCADE,
+			decision              TEXT NOT NULL,
+			hypothesis            TEXT NOT NULL,
+			method                TEXT NOT NULL CHECK (method IN ('interview', 'existing-data', 'prototype-task', 'concierge-trial')),
+			participant_fit       TEXT NOT NULL,
+			procedure             TEXT NOT NULL,
+			observable_prediction TEXT NOT NULL,
+			decision_rule         TEXT NOT NULL,
+			status                TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'running', 'supports', 'does-not-support', 'inconclusive')),
+			review_summary        TEXT,
+			follow_up_at          DATETIME,
+			created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE research_observations (
+			id          TEXT PRIMARY KEY,
+			plan_id     TEXT NOT NULL REFERENCES research_plans(id) ON DELETE CASCADE,
+			text        TEXT NOT NULL,
+			source      TEXT,
+			observed_at DATETIME NOT NULL,
+			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX idx_research_plans_feature_id ON research_plans(feature_id, created_at)`,
+		`CREATE INDEX idx_research_observations_plan_id ON research_observations(plan_id, observed_at)`,
+	}
+	for _, stmt := range statements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("create research schema: %w\nstatement: %s", err, stmt)
 		}
 	}
 	return nil
