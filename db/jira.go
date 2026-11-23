@@ -59,26 +59,26 @@ func (s *SQLiteStore) UpdateJiraSync(ctx context.Context, issueID string) error 
 	return nil
 }
 
-// GetArtifactByType returns a specific artifact by product, feature, and type.
+// GetArtifactByType returns the newest finalized artifact by product, feature, and type.
 func (s *SQLiteStore) GetArtifactByType(ctx context.Context, productID string, featureID *string, artifactType string) (*Artifact, error) {
 	var row *sql.Row
 
 	if featureID != nil {
 		row = s.db.QueryRowContext(ctx,
-			`SELECT id, product_id, feature_id, type, title, file_path, generated_at, updated_at
-			 FROM artifacts WHERE product_id = ? AND feature_id = ? AND type = ?
+			`SELECT id, product_id, feature_id, type, title, file_path, draft, generated_at, updated_at
+			 FROM artifacts WHERE product_id = ? AND feature_id = ? AND type = ? AND draft = 0
 			 ORDER BY generated_at DESC LIMIT 1`, productID, *featureID, artifactType,
 		)
 	} else {
 		row = s.db.QueryRowContext(ctx,
-			`SELECT id, product_id, feature_id, type, title, file_path, generated_at, updated_at
-			 FROM artifacts WHERE product_id = ? AND feature_id IS NULL AND type = ?
+			`SELECT id, product_id, feature_id, type, title, file_path, draft, generated_at, updated_at
+			 FROM artifacts WHERE product_id = ? AND feature_id IS NULL AND type = ? AND draft = 0
 			 ORDER BY generated_at DESC LIMIT 1`, productID, artifactType,
 		)
 	}
 
 	var a Artifact
-	err := row.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.GeneratedAt, &a.UpdatedAt)
+	err := row.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.Draft, &a.GeneratedAt, &a.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

@@ -250,7 +250,7 @@ func TestEvidenceMigrationFromV4(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.RecordArtifact(context.Background(), p.ID, nil, "prd", "PRD", "prd.md"); err != nil {
+	if _, err := d.Exec(`INSERT INTO artifacts (id, product_id, type, title, file_path) VALUES (?, ?, ?, ?, ?)`, "legacy-artifact", p.ID, "prd", "PRD", "prd.md"); err != nil {
 		t.Fatal(err)
 	}
 	migrations = original

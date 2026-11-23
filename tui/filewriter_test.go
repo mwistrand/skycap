@@ -34,6 +34,10 @@ func TestResolveArtifactPath(t *testing.T) {
 				tt.artifactType, tt.featureSlug, tt.topic, got, tt.want)
 		}
 	}
+
+	if got := ResolveArtifactPath(cfg, "spec", "auth", "", true); got != "features/auth/spec.draft.md" {
+		t.Errorf("draft spec path = %q, want %q", got, "features/auth/spec.draft.md")
+	}
 }
 
 func TestResolveArtifactPathSanitizesTopic(t *testing.T) {

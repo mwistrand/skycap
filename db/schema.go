@@ -64,6 +64,10 @@ var migrations = []Migration{
 		Version: 7,
 		Up:      applyDecisionSchema,
 	},
+	{
+		Version: 8,
+		Up:      applyArtifactDraftSchema,
+	},
 }
 
 // init enforces the invariant Migrate relies on: migrations are in
@@ -461,6 +465,13 @@ func applyDecisionSchema(tx *sql.Tx) error {
 		if _, err := tx.Exec(stmt); err != nil {
 			return fmt.Errorf("create decision schema: %w\nstatement: %s", err, stmt)
 		}
+	}
+	return nil
+}
+
+func applyArtifactDraftSchema(tx *sql.Tx) error {
+	if _, err := tx.Exec(`ALTER TABLE artifacts ADD COLUMN draft BOOLEAN NOT NULL DEFAULT 0`); err != nil {
+		return fmt.Errorf("add artifact draft flag: %w", err)
 	}
 	return nil
 }

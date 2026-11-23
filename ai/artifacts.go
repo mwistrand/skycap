@@ -181,6 +181,66 @@ Rules:
 - Include 5-15 stories depending on feature complexity
 Output raw Markdown only.`
 
+// These prompts keep delivery artifacts anchored to the persisted decision
+// instead of asking the provider to recreate scope from intake prose alone.
+const ScopedSpecPrompt = `You are generating a feature specification for a Skycap decision.
+
+Product context:
+%s
+
+Feature context:
+%s
+
+Persisted delivery context:
+%s
+
+Generate raw Markdown only with:
+1. Decision and desired outcome
+2. One complete user journey for the smallest useful release
+3. Release posture — distinguish a learning prototype from a customer release
+4. Functional requirements inside scope
+5. Explicit exclusions — do not turn scope-out items into requirements
+6. Non-functional requirements, including accessibility and error recovery
+7. Acceptance criteria for the complete journey
+8. Evidence, unknowns, risks, and what remains unmeasured
+
+Treat the persisted decision as authoritative. Keep accepted evidence traceable
+to its source and passage. Do not present inference as an observed finding.
+If this is a draft, label it clearly and preserve unknowns instead of inventing
+answers or engineering commitments.`
+
+const ScopedStoriesPrompt = `You are generating user stories for a Skycap decision.
+
+Product context:
+%s
+
+Feature context:
+%s
+
+Persisted delivery context:
+%s
+
+Generate only the stories needed for one complete user journey inside the
+smallest useful release. Do not create stories for explicit exclusions.
+Distinguish a learning prototype from a customer release, preserve named
+unknowns, and do not treat AI-generated story points as engineering commitments.
+
+Use this exact Markdown format for each story:
+
+## Story: As a [user type], I want to [action] so that [benefit]
+
+**Acceptance Criteria:**
+- Given [context], when [action], then [result]
+- ...
+
+**Story Points:** [1-8]
+**Priority:** [High|Medium|Low]
+---
+
+Order stories by the actual scoped journey, then priority. Keep each story
+independently deliverable. Preserve the scope boundaries and include only as
+many stories as the journey requires. Output raw Markdown only.`
+
 // BuildGenerationRequest creates a CompletionRequest for generating an artifact.
 func BuildGenerationRequest(artifactType string, product *db.Product, feature *db.Feature, topic string) (CompletionRequest, error) {
 	productContext := formatContext(product)
@@ -219,12 +279,90 @@ func BuildGenerationRequest(artifactType string, product *db.Product, feature *d
 	}, nil
 }
 
+// DeliveryContext is the reviewed, persisted input used to scope spec and
+// story generation. Evidence is accepted evidence only; gaps remain explicit.
+type DeliveryContext struct {
+	Decision     *db.DecisionBrief
+	Alternatives []db.DecisionAlternative
+	Evidence     []DecisionEvidence
+	EvidenceGap  string
+	Draft        bool
+}
+
+// BuildScopedGenerationRequest builds spec or story requests from the saved
+// decision and its reviewed evidence. It accepts a missing decision so an
+// explicit draft can name the gap instead of inventing scope.
+func BuildScopedGenerationRequest(artifactType string, product *db.Product, feature *db.Feature, delivery DeliveryContext) (CompletionRequest, error) {
+	var prompt string
+	switch artifactType {
+	case "spec":
+		prompt = ScopedSpecPrompt
+	case "stories":
+		prompt = ScopedStoriesPrompt
+	default:
+		return CompletionRequest{}, fmt.Errorf("scoped generation does not support artifact type: %s", artifactType)
+	}
+
+	return CompletionRequest{
+		MaxTokens: 8192,
+		System:    fmt.Sprintf(prompt, formatContext(product), formatFeatureContext(feature), formatDeliveryContext(delivery)),
+		Messages:  []Message{{Role: "user", Content: fmt.Sprintf("Generate the %s now.", artifactType)}},
+	}, nil
+}
+
 // DecisionEvidence is a reviewed finding linked to a decision, including the
 // provenance needed to make the generated brief traceable.
 type DecisionEvidence struct {
 	Finding         db.EvidenceFinding
 	Relation        string
 	SourceReference string
+}
+
+func formatDeliveryContext(delivery DeliveryContext) string {
+	var sb strings.Builder
+	if delivery.Draft {
+		sb.WriteString("Status: explicit draft; unknowns are not resolved and this is not an engineering commitment.\n")
+	} else {
+		sb.WriteString("Status: scoped delivery artifact.\n")
+	}
+
+	if delivery.Decision == nil {
+		sb.WriteString("Decision: no decision brief recorded yet.\n")
+	} else {
+		decision := delivery.Decision
+		fmt.Fprintf(&sb, "Decision status: %s\nDesired outcome: %s\nUser problem: %s\nOwner: %s\nChosen option: %s\nRationale: %s\nScope in: %s\nScope out: %s\nWhat would change it: %s\nReview date: %s\n", decision.Status, decision.DesiredOutcome, decision.UserProblem, decision.DecisionOwner, nullString(decision.ChosenOption), nullString(decision.Rationale), nullString(decision.ScopeIn), nullString(decision.ScopeOut), nullString(decision.ChangeCondition), reviewDate(decision.ReviewAt))
+	}
+
+	if len(delivery.Alternatives) == 0 {
+		sb.WriteString("Alternatives: none recorded.\n")
+	} else {
+		sb.WriteString("Alternatives:\n")
+		for _, alternative := range delivery.Alternatives {
+			fmt.Fprintf(&sb, "- %s%s; benefit: %s; fit: %s; uncertainty: %s; effort: %s; dependencies: %s; maintenance: %s\n", alternative.Name, selectedLabel(alternative.Selected), alternative.UserBenefit, alternative.StrategicFit, alternative.Uncertainty, alternative.Effort, alternative.Dependencies, alternative.Maintenance)
+		}
+	}
+
+	if len(delivery.Evidence) == 0 {
+		sb.WriteString("Accepted evidence: none linked to this delivery decision.\n")
+	} else {
+		sb.WriteString("Accepted evidence:\n")
+		for _, item := range delivery.Evidence {
+			passage := "(no passage)"
+			if item.Finding.PassageID.Valid {
+				passage = item.Finding.PassageID.String
+			}
+			source := item.SourceReference
+			if source == "" {
+				source = "(unknown source)"
+			}
+			fmt.Fprintf(&sb, "- finding %s [%s, %s] source %q passage %s: %s\n", item.Finding.ID, item.Relation, item.Finding.Kind, source, passage, item.Finding.Text)
+		}
+	}
+	if delivery.EvidenceGap != "" {
+		sb.WriteString("Evidence gap: " + delivery.EvidenceGap + "\n")
+	}
+
+	return sb.String()
 }
 
 // BuildDecisionBriefRequest builds a decision document from persisted, reviewed inputs.

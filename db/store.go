@@ -43,7 +43,8 @@ type Store interface {
 	UpdateCheckpointSummary(ctx context.Context, checkpointID, summary string) error
 
 	// RecordArtifact records a generated artifact for a product, optionally scoped to a feature.
-	RecordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string) (*Artifact, error)
+	// The optional draft flag marks an artifact as non-final.
+	RecordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string, draft ...bool) (*Artifact, error)
 	// ListArtifacts returns artifacts for a product, optionally filtered by feature.
 	ListArtifacts(ctx context.Context, productID string, featureID *string) ([]Artifact, error)
 

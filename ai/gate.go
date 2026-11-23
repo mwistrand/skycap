@@ -33,11 +33,13 @@ type GateResult struct {
 }
 
 // CheckIntakeGate determines if intake is sufficiently complete to generate
-// the requested artifact type.
-func CheckIntakeGate(product *db.Product, feature *db.Feature, artifactType string) GateResult {
+// the requested artifact type. The optional draft flag permits an explicit,
+// clearly-labelled spec or story draft with unresolved intake fields.
+func CheckIntakeGate(product *db.Product, feature *db.Feature, artifactType string, draft ...bool) GateResult {
 	if product == nil {
 		return GateResult{Error: "no active product"}
 	}
+	explicitDraft := len(draft) > 0 && draft[0]
 
 	isFeatureArtifact := FeatureArtifactTypes[artifactType] && feature != nil
 
@@ -46,6 +48,22 @@ func CheckIntakeGate(product *db.Product, feature *db.Feature, artifactType stri
 		if err := json.Unmarshal(product.IntakeData, &data); err != nil {
 			return GateResult{Error: fmt.Sprintf("corrupt product intake data: %v", err)}
 		}
+	}
+
+	if explicitDraft {
+		if artifactType != "spec" && artifactType != "stories" {
+			return GateResult{Error: "draft mode is only supported for spec and stories"}
+		}
+		if feature == nil {
+			return GateResult{Error: "an active feature is required for a draft"}
+		}
+		if len(feature.IntakeData) > 0 {
+			var featureData IntakeData
+			if err := json.Unmarshal(feature.IntakeData, &featureData); err != nil {
+				return GateResult{Error: fmt.Sprintf("corrupt feature intake data: %v", err)}
+			}
+		}
+		return GateResult{Ready: true}
 	}
 
 	// Product intake must always be complete.
@@ -89,6 +107,11 @@ func FormatGateError(artifactType string, result GateResult) string {
 	sb.WriteString("  Missing: ")
 	sb.WriteString(strings.Join(result.MissingFields, ", "))
 	sb.WriteString("\n\n  Run /session start to continue the intake conversation,\n")
-	sb.WriteString("  or talk to me here — I'll pick up where we left off.")
+	sb.WriteString("  or talk to me here — I'll pick up where we left off.\n")
+	if artifactType == "spec" || artifactType == "stories" {
+		sb.WriteString("  To preserve unknowns in an explicit draft, use /generate ")
+		sb.WriteString(artifactType)
+		sb.WriteString(" --draft.")
+	}
 	return sb.String()
 }

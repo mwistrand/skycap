@@ -13,12 +13,16 @@ import (
 //
 // Product-level: product.{type}.md (or product.deep-dive.{topic}.md)
 // Feature-level: features/{slug}/{type}.md (or features/{slug}/deep-dive.{topic}.md)
-func ResolveArtifactPath(cfg *config.ProjectConfig, artifactType string, featureSlug string, topic string) string {
+// The optional draft flag gives feature drafts a separate durable file.
+func ResolveArtifactPath(cfg *config.ProjectConfig, artifactType string, featureSlug string, topic string, draft ...bool) string {
 	safeTopic := config.Slugify(topic)
 
 	if featureSlug != "" {
 		if artifactType == "deep-dive" && safeTopic != "" {
 			return fmt.Sprintf("features/%s/deep-dive.%s.md", featureSlug, safeTopic)
+		}
+		if len(draft) > 0 && draft[0] {
+			return fmt.Sprintf("features/%s/%s.draft.md", featureSlug, artifactType)
 		}
 		return fmt.Sprintf("features/%s/%s.md", featureSlug, artifactType)
 	}

@@ -59,6 +59,7 @@ type Artifact struct {
 	Type        string
 	Title       string
 	FilePath    string
+	Draft       bool
 	GeneratedAt time.Time
 	UpdatedAt   time.Time
 }

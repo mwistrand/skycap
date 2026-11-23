@@ -813,7 +813,7 @@ func (a *App) completeGenerationCmd(content string) tea.Cmd {
 				failedAt: "write", err: err,
 			}
 		}
-		if _, err := store.RecordArtifact(bgCtx, productID, featureID, artifactType, title, relPath); err != nil {
+		if _, err := store.RecordArtifact(bgCtx, productID, featureID, artifactType, title, relPath, gen.Draft); err != nil {
 			return generationCompletedMsg{
 				basePath: basePath, relPath: relPath,
 				failedAt: "record", err: err,

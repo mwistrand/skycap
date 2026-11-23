@@ -127,6 +127,76 @@ func TestGenerateSpecRequiresFeature(t *testing.T) {
 	}
 }
 
+func TestGenerateScopedSpecUsesDecisionContext(t *testing.T) {
+	app := newTestApp(t)
+	setupCompleteProduct(t, app)
+	p, _ := app.store.GetProduct(ctx(), "skycap")
+	f, err := app.store.CreateFeature(ctx(), p.ID, "export", "Export", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	featureData, _ := json.Marshal(ai.IntakeData{MotivatingScenario: "A user exports every Friday", AcceptanceCriteria: "The file downloads"})
+	if err := app.store.UpdateFeatureIntake(ctx(), f.ID, featureData, true); err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.FeatureSlug = f.Slug
+
+	brief, err := app.store.CreateDecisionBrief(ctx(), p.ID, f.ID, "reduce export effort", "Users rely on a script", "team lead", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternative, err := app.store.AddDecisionAlternative(ctx(), brief.ID, "CSV export", "faster downloads", "fits workflow", "adoption", "medium", "permissions", "formatting")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.FinalizeDecision(ctx(), brief.ID, alternative.ID, "build", "Recurring workaround", "one complete download", "scheduling", "interviews disprove recurrence"); err != nil {
+		t.Fatal(err)
+	}
+	source, _ := app.store.CreateEvidenceSource(ctx(), p.ID, &f.ID, "interview.md", nil, "weekly exporters")
+	passage, _ := app.store.RecordEvidencePassage(ctx(), source.ID, "A user runs a script every Friday.")
+	finding, _ := app.store.RecordEvidenceFinding(ctx(), source.ID, &passage.ID, "observation", "A user runs a script every Friday.", true)
+	if _, err := app.store.LinkEvidenceFinding(ctx(), finding.ID, "decision", brief.ID, "supports"); err != nil {
+		t.Fatal(err)
+	}
+
+	result, _ := app.tryDispatchCommand("/generate spec")
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if result.StreamRequest == nil {
+		t.Fatal("expected scoped generation request")
+	}
+	for _, want := range []string{"CSV export", "one complete download", "scheduling", "interview.md", "A user runs a script every Friday."} {
+		if !strings.Contains(result.StreamRequest.System, want) {
+			t.Errorf("scoped request missing %q", want)
+		}
+	}
+}
+
+func TestGenerateExplicitDraftAllowsIncompleteFeature(t *testing.T) {
+	app := newTestApp(t)
+	p, err := app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.CreateFeature(ctx(), p.ID, "export", "Export", ""); err != nil {
+		t.Fatal(err)
+	}
+	app.ctx.ProductSlug = p.Slug
+	app.ctx.FeatureSlug = "export"
+
+	result, _ := app.tryDispatchCommand("/generate spec --draft")
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if result.StreamRequest == nil || !strings.Contains(result.StreamRequest.System, "explicit draft") || !strings.Contains(result.StreamRequest.System, "No decision brief") {
+		t.Fatalf("expected explicit draft request, got: %+v", result.StreamRequest)
+	}
+	if result.Generation.RelativePath != "features/export/spec.draft.md" {
+		t.Errorf("draft path = %q, want %q", result.Generation.RelativePath, "features/export/spec.draft.md")
+	}
+}
+
 func TestGenerateNoArgs(t *testing.T) {
 	app := newTestApp(t)
 	setupCompleteProduct(t, app)

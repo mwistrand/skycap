@@ -22,6 +22,7 @@ type GenerationMeta struct {
 	BasePath     string
 	RelativePath string
 	Title        string
+	Draft        bool
 	ProductID    string
 	FeatureID    *string
 }
@@ -1014,6 +1015,32 @@ func decisionEvidenceForGeneration(links []decisionFindingLink) []ai.DecisionEvi
 	return evidence
 }
 
+func decisionEvidenceGap(links []decisionFindingLink) string {
+	var accepted, pending, contradictions int
+	for _, link := range links {
+		if link.Finding.Accepted {
+			accepted++
+			if link.Relation == "contradicts" {
+				contradictions++
+			}
+		} else {
+			pending++
+		}
+	}
+
+	var gaps []string
+	if accepted == 0 {
+		gaps = append(gaps, "No accepted evidence is linked to this decision.")
+	}
+	if pending > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d linked finding(s) still need review.", pending))
+	}
+	if contradictions > 0 {
+		gaps = append(gaps, "Contradictory accepted evidence remains part of the decision context.")
+	}
+	return strings.Join(gaps, " ")
+}
+
 func (a *App) findDecisionFinding(ctx context.Context, productID string, featureID *string, id string) (*db.EvidenceFinding, error) {
 	findings, err := a.listDecisionFindings(ctx, productID, featureID)
 	if err != nil {
@@ -1409,11 +1436,17 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 	}
 
 	var topic string
+	draft := false
 	if artifactType == "deep-dive" {
 		if len(args) < 2 {
 			return &CommandResult{Err: fmt.Errorf("usage: /generate deep-dive <topic>")}
 		}
 		topic = strings.Join(args[1:], " ")
+	} else if artifactType == "spec" || artifactType == "stories" {
+		if len(args) > 2 || (len(args) == 2 && args[1] != "--draft" && args[1] != "draft") {
+			return &CommandResult{Err: fmt.Errorf("usage: /generate %s [--draft]", artifactType)}
+		}
+		draft = len(args) == 2
 	}
 
 	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
@@ -1441,38 +1474,60 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 	var alternatives []db.DecisionAlternative
 	var findings []db.EvidenceFinding
 	var decisionEvidence []ai.DecisionEvidence
-	if artifactType == "decision-brief" {
+	var delivery ai.DeliveryContext
+	if artifactType == "decision-brief" || artifactType == "spec" || artifactType == "stories" {
 		decision, err = a.store.GetLatestDecisionBrief(ctx, f.ID)
 		if err != nil {
 			return &CommandResult{Err: err}
 		}
-		if decision == nil {
+		if artifactType == "decision-brief" && decision == nil {
 			return &CommandResult{Err: fmt.Errorf("no decision brief yet — run /decision create first")}
 		}
-		if decision.Status == "draft" {
+		if artifactType == "decision-brief" && decision.Status == "draft" {
 			return &CommandResult{Err: fmt.Errorf("decision brief is still a draft — add alternatives and choose a decision first")}
 		}
-		alternatives, err = a.store.ListDecisionAlternatives(ctx, decision.ID)
-		if err != nil {
-			return &CommandResult{Err: err}
+		if (artifactType == "spec" || artifactType == "stories") && decision != nil && decision.Status == "draft" && !draft {
+			return &CommandResult{Err: fmt.Errorf("decision brief is still a draft — choose a decision first, or use /generate %s --draft", artifactType)}
 		}
-		findings, err = a.listDecisionFindings(ctx, p.ID, featureID)
-		if err != nil {
-			return &CommandResult{Err: err}
+		if decision != nil {
+			alternatives, err = a.store.ListDecisionAlternatives(ctx, decision.ID)
+			if err != nil {
+				return &CommandResult{Err: err}
+			}
+			findings, err = a.listDecisionFindings(ctx, p.ID, featureID)
+			if err != nil {
+				return &CommandResult{Err: err}
+			}
+			links, err := a.store.ListEvidenceLinksForTarget(ctx, "decision", decision.ID)
+			if err != nil {
+				return &CommandResult{Err: err}
+			}
+			sources, err := a.listDecisionSources(ctx, p.ID, featureID)
+			if err != nil {
+				return &CommandResult{Err: err}
+			}
+			linked := decisionFindingLinks(links, findings, sources)
+			decisionEvidence = decisionEvidenceForGeneration(linked)
+			delivery = ai.DeliveryContext{
+				Decision:     decision,
+				Alternatives: alternatives,
+				Evidence:     decisionEvidence,
+				EvidenceGap:  decisionEvidenceGap(linked),
+				Draft:        draft,
+			}
+		} else {
+			if decision == nil && !draft {
+				return &CommandResult{Err: fmt.Errorf("no finalized decision brief — use /decision create first, or generate an explicit draft with /generate %s --draft", artifactType)}
+			}
+			delivery = ai.DeliveryContext{
+				EvidenceGap: "No decision brief is recorded; scope and success expectations remain unresolved.",
+				Draft:       draft,
+			}
 		}
-		links, err := a.store.ListEvidenceLinksForTarget(ctx, "decision", decision.ID)
-		if err != nil {
-			return &CommandResult{Err: err}
-		}
-		sources, err := a.listDecisionSources(ctx, p.ID, featureID)
-		if err != nil {
-			return &CommandResult{Err: err}
-		}
-		decisionEvidence = decisionEvidenceForGeneration(decisionFindingLinks(links, findings, sources))
 	}
 
 	// Intake gate.
-	gate := ai.CheckIntakeGate(p, f, artifactType)
+	gate := ai.CheckIntakeGate(p, f, artifactType, draft)
 	if !gate.Ready {
 		return &CommandResult{
 			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: ai.FormatGateError(artifactType, gate)}},
@@ -1483,6 +1538,11 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 	var req ai.CompletionRequest
 	if artifactType == "decision-brief" {
 		req = ai.BuildDecisionBriefRequest(p, f, decision, alternatives, decisionEvidence)
+	} else if artifactType == "spec" || artifactType == "stories" {
+		req, err = ai.BuildScopedGenerationRequest(artifactType, p, f, delivery)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
 	} else {
 		req, err = ai.BuildGenerationRequest(artifactType, p, f, topic)
 		if err != nil {
@@ -1492,9 +1552,12 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 
 	// Resolve output path.
 	basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
-	relPath := ResolveArtifactPath(a.projectCfg, artifactType, featureSlug, topic)
+	relPath := ResolveArtifactPath(a.projectCfg, artifactType, featureSlug, topic, draft)
 
 	title := titleCase(artifactType)
+	if draft {
+		title = "Draft " + title
+	}
 	if topic != "" {
 		title += ": " + topic
 	}
@@ -1509,6 +1572,7 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 			BasePath:     basePath,
 			RelativePath: relPath,
 			Title:        title,
+			Draft:        draft,
 			ProductID:    p.ID,
 			FeatureID:    featureID,
 		},

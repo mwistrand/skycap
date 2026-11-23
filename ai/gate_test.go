@@ -97,6 +97,24 @@ func TestGateFeatureCompletePassesSpec(t *testing.T) {
 	}
 }
 
+func TestGateExplicitDraftAllowsIncompleteFeature(t *testing.T) {
+	p := &db.Product{Name: "Test"}
+	f := &db.Feature{Name: "Auth"}
+
+	result := CheckIntakeGate(p, f, "spec", true)
+	if !result.Ready {
+		t.Errorf("expected explicit draft to pass with unknown intake, got: %+v", result)
+	}
+}
+
+func TestGateDraftOnlySupportsDeliveryArtifacts(t *testing.T) {
+	p := &db.Product{Name: "Test"}
+	result := CheckIntakeGate(p, nil, "prd", true)
+	if result.Ready || !strings.Contains(result.Error, "only supported") {
+		t.Errorf("expected draft mode error, got: %+v", result)
+	}
+}
+
 func TestGateNilProduct(t *testing.T) {
 	result := CheckIntakeGate(nil, nil, "prd")
 	if result.Ready {

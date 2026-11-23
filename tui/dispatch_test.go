@@ -1475,3 +1475,32 @@ func TestCompleteGenerationCmd_RunsAsyncAndReturnsResult(t *testing.T) {
 	}
 }
 
+func TestCompleteGenerationCmdPersistsDraftStatus(t *testing.T) {
+	app := newTestApp(t)
+	p, _ := app.store.CreateProduct(ctx(), "skycap", "Skycap", "")
+
+	app.generation = &GenerationMeta{
+		ArtifactType: "stories",
+		BasePath:     t.TempDir(),
+		RelativePath: "features/auth/stories.draft.md",
+		Title:        "Draft Stories",
+		Draft:        true,
+		ProductID:    p.ID,
+	}
+
+	cmd := app.completeGenerationCmd("## Story: As a user, I want a draft")
+	if cmd == nil {
+		t.Fatal("completeGenerationCmd returned nil")
+	}
+	if msg, ok := cmd().(generationCompletedMsg); !ok || msg.err != nil || msg.failedAt != "" {
+		t.Fatalf("draft generation failed: %+v", msg)
+	}
+
+	artifacts, err := app.store.ListArtifacts(ctx(), p.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifacts) != 1 || !artifacts[0].Draft {
+		t.Fatalf("artifacts = %+v, want one draft artifact", artifacts)
+	}
+}

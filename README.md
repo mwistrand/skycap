@@ -107,7 +107,7 @@ Create a product with `/product new` to start an intake session; the AI immediat
 
 ### Artifact generation
 
-Once intake is complete, generate artifacts with `/generate <type>`:
+Once intake is complete, generate artifacts with `/generate <type>`. Feature specs and stories use a recorded decision, accepted evidence, and explicit scope when available. Use `/generate spec --draft` or `/generate stories --draft` to create an explicitly incomplete draft before intake or a decision is complete; unresolved unknowns stay labeled.
 
 | Type | Level | Description |
 |------|-------|-------------|

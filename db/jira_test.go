@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestJiraIssueCRUD(t *testing.T) {
@@ -91,5 +92,34 @@ func TestGetArtifactByType(t *testing.T) {
 	}
 	if a != nil {
 		t.Error("expected nil for nonexistent type")
+	}
+}
+
+func TestGetArtifactByTypeSkipsDrafts(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	p, _ := store.CreateProduct(ctx, "skycap", "Skycap", "")
+	f, _ := store.CreateFeature(ctx, p.ID, "auth", "Auth", "")
+	fid := f.ID
+	final, err := store.RecordArtifact(ctx, p.ID, &fid, "stories", "Stories", "features/auth/stories.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Millisecond)
+	draft, err := store.RecordArtifact(ctx, p.ID, &fid, "stories", "Draft Stories", "features/auth/stories.draft.md", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !draft.Draft {
+		t.Fatal("expected draft artifact to be marked draft")
+	}
+
+	got, err := store.GetArtifactByType(ctx, p.ID, &fid, "stories")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.ID != final.ID || got.Draft {
+		t.Fatalf("GetArtifactByType returned %+v, want finalized artifact %s", got, final.ID)
 	}
 }

@@ -115,6 +115,47 @@ func TestBuildGenerationRequestAllTypes(t *testing.T) {
 	}
 }
 
+func TestBuildScopedGenerationRequestPreservesDecisionAndEvidenceGaps(t *testing.T) {
+	decision := &db.DecisionBrief{
+		Status:         "build",
+		DesiredOutcome: "reduce export effort",
+		UserProblem:    "Users rely on a script",
+		DecisionOwner:  "team lead",
+		ChosenOption:   sql.NullString{String: "CSV export", Valid: true},
+		Rationale:      sql.NullString{String: "Recurring workaround", Valid: true},
+		ScopeIn:        sql.NullString{String: "One complete download journey", Valid: true},
+		ScopeOut:       sql.NullString{String: "Scheduling", Valid: true},
+	}
+	request, err := BuildScopedGenerationRequest("spec", testProduct(), testFeature(), DeliveryContext{
+		Decision: decision,
+		Alternatives: []db.DecisionAlternative{{
+			Name: "CSV export", UserBenefit: "faster", StrategicFit: "fits", Uncertainty: "adoption", Effort: "medium", Dependencies: "permissions", Maintenance: "formatting", Selected: true,
+		}},
+		Evidence:    []DecisionEvidence{{Finding: db.EvidenceFinding{ID: "finding-1", Kind: "observation", Text: "A user runs a script every Friday.", PassageID: sql.NullString{String: "passage-1", Valid: true}}, Relation: "supports", SourceReference: "interview.md"}},
+		EvidenceGap: "One linked finding still needs review.",
+	})
+	if err != nil {
+		t.Fatalf("BuildScopedGenerationRequest: %v", err)
+	}
+	for _, want := range []string{"CSV export", "One complete download journey", "Scheduling", "finding-1", "interview.md", "passage-1", "One linked finding still needs review", "learning prototype", "Explicit exclusions"} {
+		if !strings.Contains(request.System, want) {
+			t.Errorf("scoped prompt missing %q", want)
+		}
+	}
+}
+
+func TestBuildScopedGenerationRequestDraftNamesUnknowns(t *testing.T) {
+	request, err := BuildScopedGenerationRequest("stories", testProduct(), testFeature(), DeliveryContext{Draft: true, EvidenceGap: "No baseline is recorded."})
+	if err != nil {
+		t.Fatalf("BuildScopedGenerationRequest: %v", err)
+	}
+	for _, want := range []string{"explicit draft", "Decision: no decision", "No baseline is recorded", "preserve named"} {
+		if !strings.Contains(request.System, want) {
+			t.Errorf("draft prompt missing %q", want)
+		}
+	}
+}
+
 func TestBuildDecisionBriefRequestUsesPersistedDecisionInputs(t *testing.T) {
 	decision := &db.DecisionBrief{
 		Status:          "build",
