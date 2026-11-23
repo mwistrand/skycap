@@ -124,6 +124,8 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 		return a.handleEvidenceCmd(ctx, args)
 	case "research":
 		return a.handleResearchCmd(ctx, args)
+	case "decision":
+		return a.handleDecisionCmd(ctx, args)
 	case "status":
 		return a.handleStatusCmd(ctx)
 	case "session":
@@ -328,6 +330,7 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 	// Track feature state for suggested next step.
 	var activeFeature *db.Feature
 	var featureArtifacts []db.Artifact
+	var activeDecision *db.DecisionBrief
 
 	if a.ctx.FeatureSlug != "" {
 		f, err := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
@@ -363,12 +366,30 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 		}
 		featureArtifacts = fArtifacts
 		sb.WriteString(fmt.Sprintf("  %-10s", activeFeature.Name))
-		sb.WriteString(formatArtifactChecklist(fArtifacts, []string{"research-brief", "spec", "stories"}))
+		sb.WriteString(formatArtifactChecklist(fArtifacts, []string{"research-brief", "decision-brief", "spec", "stories"}))
 		sb.WriteString("\n")
+		activeDecision, err = a.store.GetLatestDecisionBrief(ctx, activeFeature.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if activeDecision != nil && activeDecision.ReviewAt.Valid {
+			sb.WriteString(fmt.Sprintf("\n  Decision review date: %s\n", activeDecision.ReviewAt.Time.UTC().Format("2006-01-02")))
+		}
 	}
 
 	// Suggested next step.
-	if suggestion := suggestNextStep(p, activeFeature, productArtifacts, featureArtifacts); suggestion != "" {
+	suggestion := suggestNextStep(p, activeFeature, productArtifacts, featureArtifacts)
+	if activeFeature != nil && activeFeature.IntakeComplete {
+		switch {
+		case activeDecision == nil:
+			suggestion = "Start a decision brief → /decision create ..."
+		case activeDecision.Status == "draft":
+			suggestion = "Compare alternatives → /decision option ..."
+		case !hasArtifact(featureArtifacts, "decision-brief"):
+			suggestion = "Share the decision rationale → /generate decision-brief"
+		}
+	}
+	if suggestion != "" {
 		sb.WriteString(fmt.Sprintf("\n  Suggested next step: %s\n", suggestion))
 	}
 
@@ -791,6 +812,283 @@ func (a *App) handleResearchCmd(ctx context.Context, args []string) *CommandResu
 	}
 }
 
+// handleDecisionCmd records one feature decision and the alternatives that led to it.
+func (a *App) handleDecisionCmd(ctx context.Context, args []string) *CommandResult {
+	if len(args) == 0 || args[0] == "help" {
+		return sysMsg(decisionHelp())
+	}
+	if a.ctx == nil || a.ctx.ProductSlug == "" {
+		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
+	}
+	p, feature, featureID, err := a.evidenceContext(ctx)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if feature == nil || featureID == nil {
+		return &CommandResult{Err: fmt.Errorf("/decision requires an active feature — run /feature open <slug> first")}
+	}
+
+	switch args[0] {
+	case "create", "start":
+		if len(args) < 4 || len(args) > 5 {
+			return &CommandResult{Err: fmt.Errorf("usage: /decision create <desired-outcome> <user-problem> <owner> [YYYY-MM-DD]")}
+		}
+		var reviewAt *time.Time
+		if len(args) == 5 {
+			parsed, parseErr := time.Parse("2006-01-02", args[4])
+			if parseErr != nil {
+				return &CommandResult{Err: fmt.Errorf("review date must use YYYY-MM-DD: %w", parseErr)}
+			}
+			reviewAt = &parsed
+		}
+		brief, err := a.store.CreateDecisionBrief(ctx, p.ID, *featureID, args[1], args[2], args[3], reviewAt)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(formatDecisionBrief(brief, nil, nil))
+
+	case "option", "add":
+		if len(args) != 8 {
+			return &CommandResult{Err: fmt.Errorf("usage: /decision option <name> <user-benefit> <strategic-fit> <uncertainty> <effort> <dependencies> <maintenance>")}
+		}
+		brief, err := a.store.GetLatestDecisionBrief(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if brief == nil {
+			return &CommandResult{Err: fmt.Errorf("no decision brief — use /decision create first")}
+		}
+		alternative, err := a.store.AddDecisionAlternative(ctx, brief.ID, args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(fmt.Sprintf("Added alternative %s (%s) to decision %s.", alternative.Name, alternative.ID, brief.ID))
+
+	case "choose", "decide":
+		if len(args) != 7 {
+			return &CommandResult{Err: fmt.Errorf("usage: /decision choose <alternative-id> <build|revise|defer|stop> <rationale> <scope-in> <scope-out> <what-would-change>")}
+		}
+		brief, err := a.store.GetLatestDecisionBrief(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if brief == nil {
+			return &CommandResult{Err: fmt.Errorf("no decision brief — use /decision create first")}
+		}
+		if err := a.store.FinalizeDecision(ctx, brief.ID, args[1], args[2], args[3], args[4], args[5], args[6]); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(fmt.Sprintf("Recorded decision %s for %s. Use /generate decision-brief to share the rationale and scope.", args[2], brief.ID))
+
+	case "link":
+		if len(args) != 3 || (args[2] != "supports" && args[2] != "contradicts" && args[2] != "informs") {
+			return &CommandResult{Err: fmt.Errorf("usage: /decision link <finding-id> <supports|contradicts|informs>")}
+		}
+		finding, err := a.findDecisionFinding(ctx, p.ID, featureID, args[1])
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		brief, err := a.store.GetLatestDecisionBrief(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if brief == nil {
+			return &CommandResult{Err: fmt.Errorf("no decision brief — use /decision create first")}
+		}
+		if _, err := a.store.LinkEvidenceFinding(ctx, finding.ID, "decision", brief.ID, args[2]); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(fmt.Sprintf("Linked finding %s to decision %s (%s).", finding.ID, brief.ID, args[2]))
+
+	case "show":
+		if len(args) > 2 {
+			return &CommandResult{Err: fmt.Errorf("usage: /decision show [decision-id]")}
+		}
+		var brief *db.DecisionBrief
+		if len(args) == 2 {
+			brief, err = a.store.GetDecisionBrief(ctx, args[1])
+		} else {
+			brief, err = a.store.GetLatestDecisionBrief(ctx, *featureID)
+		}
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if brief == nil || brief.FeatureID != *featureID {
+			return &CommandResult{Err: fmt.Errorf("decision brief not found for active feature")}
+		}
+		alternatives, err := a.store.ListDecisionAlternatives(ctx, brief.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		links, err := a.store.ListEvidenceLinksForTarget(ctx, "decision", brief.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		findings, err := a.listDecisionFindings(ctx, p.ID, featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		sources, err := a.listDecisionSources(ctx, p.ID, featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(formatDecisionBrief(brief, alternatives, decisionFindingLinks(links, findings, sources)))
+
+	case "history":
+		if len(args) != 1 {
+			return &CommandResult{Err: fmt.Errorf("usage: /decision history")}
+		}
+		briefs, err := a.store.ListDecisionBriefs(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if len(briefs) == 0 {
+			return sysMsg("No decision briefs yet. Use /decision create to start one.")
+		}
+		var lines []string
+		for _, brief := range briefs {
+			review := ""
+			if brief.ReviewAt.Valid {
+				review = " · review " + brief.ReviewAt.Time.UTC().Format("2006-01-02")
+			}
+			lines = append(lines, fmt.Sprintf("  %s [%s] %s — %s%s", brief.ID, brief.Status, brief.DecisionOwner, truncate(brief.DesiredOutcome, 100), review))
+		}
+		return sysMsg("Decision history (newest first):\n" + strings.Join(lines, "\n"))
+
+	default:
+		return &CommandResult{Err: fmt.Errorf("unknown decision command %q", args[0])}
+	}
+}
+
+type decisionFindingLink struct {
+	Finding         db.EvidenceFinding
+	Relation        string
+	SourceReference string
+}
+
+func decisionFindingLinks(links []db.EvidenceLink, findings []db.EvidenceFinding, sources []db.EvidenceSource) []decisionFindingLink {
+	byID := make(map[string]db.EvidenceFinding, len(findings))
+	sourceByID := make(map[string]string, len(sources))
+	for _, finding := range findings {
+		byID[finding.ID] = finding
+	}
+	for _, source := range sources {
+		sourceByID[source.ID] = source.Reference
+	}
+	var result []decisionFindingLink
+	for _, link := range links {
+		if finding, ok := byID[link.FindingID]; ok {
+			result = append(result, decisionFindingLink{Finding: finding, Relation: link.Relation, SourceReference: sourceByID[finding.SourceID]})
+		}
+	}
+	return result
+}
+
+func (a *App) listDecisionSources(ctx context.Context, productID string, featureID *string) ([]db.EvidenceSource, error) {
+	sources, err := a.store.ListEvidenceSources(ctx, productID, nil)
+	if err != nil {
+		return nil, err
+	}
+	if featureID == nil {
+		return sources, nil
+	}
+	featureSources, err := a.store.ListEvidenceSources(ctx, productID, featureID)
+	if err != nil {
+		return nil, err
+	}
+	return append(sources, featureSources...), nil
+}
+
+func decisionEvidenceForGeneration(links []decisionFindingLink) []ai.DecisionEvidence {
+	evidence := make([]ai.DecisionEvidence, 0, len(links))
+	for _, link := range links {
+		if !link.Finding.Accepted {
+			continue
+		}
+		evidence = append(evidence, ai.DecisionEvidence{
+			Finding:         link.Finding,
+			Relation:        link.Relation,
+			SourceReference: link.SourceReference,
+		})
+	}
+	return evidence
+}
+
+func (a *App) findDecisionFinding(ctx context.Context, productID string, featureID *string, id string) (*db.EvidenceFinding, error) {
+	findings, err := a.listDecisionFindings(ctx, productID, featureID)
+	if err != nil {
+		return nil, err
+	}
+	for _, finding := range findings {
+		if finding.ID == id {
+			copy := finding
+			return &copy, nil
+		}
+	}
+	return nil, fmt.Errorf("evidence finding %q not found in the active context", id)
+}
+
+func (a *App) listDecisionFindings(ctx context.Context, productID string, featureID *string) ([]db.EvidenceFinding, error) {
+	findings, err := a.store.ListEvidenceFindings(ctx, productID, nil)
+	if err != nil {
+		return nil, err
+	}
+	if featureID == nil {
+		return findings, nil
+	}
+	featureFindings, err := a.store.ListEvidenceFindings(ctx, productID, featureID)
+	if err != nil {
+		return nil, err
+	}
+	return append(findings, featureFindings...), nil
+}
+
+func formatDecisionBrief(brief *db.DecisionBrief, alternatives []db.DecisionAlternative, linked []decisionFindingLink) string {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Decision brief [%s] — %s\n\n", brief.Status, brief.ID))
+	sb.WriteString(fmt.Sprintf("  Desired outcome: %s\n  User problem: %s\n  Owner: %s\n", brief.DesiredOutcome, brief.UserProblem, brief.DecisionOwner))
+	if brief.ChosenOption.Valid {
+		sb.WriteString(fmt.Sprintf("  Chosen option: %s\n  Rationale: %s\n  Scope in: %s\n  Scope out: %s\n  What would change it: %s\n", brief.ChosenOption.String, brief.Rationale.String, brief.ScopeIn.String, brief.ScopeOut.String, brief.ChangeCondition.String))
+	}
+	if len(alternatives) > 0 {
+		sb.WriteString("\n  Alternatives:\n")
+		for _, alternative := range alternatives {
+			chosen := ""
+			if alternative.Selected {
+				chosen = " [chosen]"
+			}
+			sb.WriteString(fmt.Sprintf("    • %s — %s%s — benefit: %s; fit: %s; uncertainty: %s; effort: %s; dependencies: %s; maintenance: %s\n", alternative.ID, alternative.Name, chosen, alternative.UserBenefit, alternative.StrategicFit, alternative.Uncertainty, alternative.Effort, alternative.Dependencies, alternative.Maintenance))
+		}
+	}
+	if brief.ReviewAt.Valid {
+		sb.WriteString("\n  Review date: " + brief.ReviewAt.Time.UTC().Format("2006-01-02") + "\n")
+	}
+	if len(linked) > 0 {
+		sb.WriteString("\n  Linked evidence:\n")
+		for _, link := range linked {
+			passage := ""
+			if link.Finding.PassageID.Valid {
+				passage = ", passage " + link.Finding.PassageID.String
+			}
+			sb.WriteString(fmt.Sprintf("    • %s [%s/%s] source %s%s — %s\n", link.Finding.ID, link.Relation, link.Finding.Kind, link.SourceReference, passage, truncate(link.Finding.Text, 120)))
+		}
+	}
+	return sb.String()
+}
+
+func decisionHelp() string {
+	return `Decision loop
+
+  /decision create <desired-outcome> <user-problem> <owner> [YYYY-MM-DD]
+  /decision option <name> <user-benefit> <strategic-fit> <uncertainty> <effort> <dependencies> <maintenance>
+  /decision choose <alternative-id> <build|revise|defer|stop> <rationale> <scope-in> <scope-out> <what-would-change>
+  /decision link <finding-id> <supports|contradicts|informs>
+  /decision show [decision-id]
+  /decision history
+
+Create the brief and compare alternatives before choosing a scope. Accepted evidence can be linked without hiding contradictions.`
+}
+
 func optionalArg(args []string, index int) string {
 	if len(args) > index {
 		return args[index]
@@ -1102,12 +1400,12 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
 	}
 	if len(args) == 0 {
-		return &CommandResult{Err: fmt.Errorf("usage: /generate <prd|competitive|glossary|deep-dive|research-brief|spec|stories>")}
+		return &CommandResult{Err: fmt.Errorf("usage: /generate <prd|competitive|glossary|deep-dive|research-brief|decision-brief|spec|stories>")}
 	}
 
 	artifactType := args[0]
 	if !ai.ProductArtifactTypes[artifactType] && !ai.FeatureArtifactTypes[artifactType] {
-		return &CommandResult{Err: fmt.Errorf("unknown artifact type %q; valid types: prd, competitive, glossary, deep-dive, research-brief, spec, stories", artifactType)}
+		return &CommandResult{Err: fmt.Errorf("unknown artifact type %q; valid types: prd, competitive, glossary, deep-dive, research-brief, decision-brief, spec, stories", artifactType)}
 	}
 
 	var topic string
@@ -1139,6 +1437,40 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 		return &CommandResult{Err: fmt.Errorf("/%s requires an active feature — run /feature open <slug>", artifactType)}
 	}
 
+	var decision *db.DecisionBrief
+	var alternatives []db.DecisionAlternative
+	var findings []db.EvidenceFinding
+	var decisionEvidence []ai.DecisionEvidence
+	if artifactType == "decision-brief" {
+		decision, err = a.store.GetLatestDecisionBrief(ctx, f.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if decision == nil {
+			return &CommandResult{Err: fmt.Errorf("no decision brief yet — run /decision create first")}
+		}
+		if decision.Status == "draft" {
+			return &CommandResult{Err: fmt.Errorf("decision brief is still a draft — add alternatives and choose a decision first")}
+		}
+		alternatives, err = a.store.ListDecisionAlternatives(ctx, decision.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		findings, err = a.listDecisionFindings(ctx, p.ID, featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		links, err := a.store.ListEvidenceLinksForTarget(ctx, "decision", decision.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		sources, err := a.listDecisionSources(ctx, p.ID, featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		decisionEvidence = decisionEvidenceForGeneration(decisionFindingLinks(links, findings, sources))
+	}
+
 	// Intake gate.
 	gate := ai.CheckIntakeGate(p, f, artifactType)
 	if !gate.Ready {
@@ -1148,9 +1480,14 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 	}
 
 	// Build the generation request.
-	req, err := ai.BuildGenerationRequest(artifactType, p, f, topic)
-	if err != nil {
-		return &CommandResult{Err: err}
+	var req ai.CompletionRequest
+	if artifactType == "decision-brief" {
+		req = ai.BuildDecisionBriefRequest(p, f, decision, alternatives, decisionEvidence)
+	} else {
+		req, err = ai.BuildGenerationRequest(artifactType, p, f, topic)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
 	}
 
 	// Resolve output path.
@@ -1853,11 +2190,13 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
   /evidence <paste|file|url|...>  Import and review evidence
   /research <plan|observe|review|history|show>
                                   Plan and review feature research
+  /decision <create|option|choose|link|show|history>
+                                  Compare alternatives and record scope
   /provider [<name>]              Switch AI provider
   /model [list|<name>]            Show, list, or switch models
   /session <start|list|recap|checkpoint|resume|delete|history|reset>
   /reset [product] [feature]      Delete data (requires confirm)
-  /generate <prd|competitive|glossary|spec|stories|deep-dive>
+  /generate <prd|competitive|glossary|spec|stories|decision-brief|deep-dive>
   /export <jira|markdown>
   /init <name>                    Link directory to a product (creates if needed)
   /status                         Show current context

@@ -1,9 +1,11 @@
 package ai
 
 import (
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mwistrand/skycap/db"
 )
@@ -109,6 +111,27 @@ func TestBuildGenerationRequestAllTypes(t *testing.T) {
 		}
 		if len(req.Messages) == 0 {
 			t.Errorf("BuildGenerationRequest(%q): no messages", tt.name)
+		}
+	}
+}
+
+func TestBuildDecisionBriefRequestUsesPersistedDecisionInputs(t *testing.T) {
+	decision := &db.DecisionBrief{
+		Status:          "build",
+		DesiredOutcome:  "reduce export effort",
+		UserProblem:     "Users rely on a script",
+		DecisionOwner:   "team lead",
+		ChosenOption:    sql.NullString{String: "CSV export", Valid: true},
+		Rationale:       sql.NullString{String: "Recurring workaround", Valid: true},
+		ScopeIn:         sql.NullString{String: "One download", Valid: true},
+		ScopeOut:        sql.NullString{String: "Scheduling", Valid: true},
+		ChangeCondition: sql.NullString{String: "If interviews disprove recurrence", Valid: true},
+		ReviewAt:        sql.NullTime{Time: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), Valid: true},
+	}
+	request := BuildDecisionBriefRequest(testProduct(), testFeature(), decision, []db.DecisionAlternative{{Name: "CSV export", Selected: true, UserBenefit: "faster", StrategicFit: "fits", Uncertainty: "adoption", Effort: "medium", Dependencies: "permissions", Maintenance: "formatting"}}, []DecisionEvidence{{Finding: db.EvidenceFinding{ID: "finding-1", Kind: "observation", Text: "A user runs a script every Friday.", PassageID: sql.NullString{String: "passage-1", Valid: true}}, Relation: "contradicts", SourceReference: "interview.md"}})
+	for _, want := range []string{"CSV export", "finding-1", "contradicts", "interview.md", "passage-1", "A user runs a script every Friday.", "Scope out", "2026-12-15", "Do not present inference"} {
+		if !strings.Contains(request.System, want) {
+			t.Errorf("decision prompt missing %q", want)
 		}
 	}
 }

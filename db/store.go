@@ -104,4 +104,21 @@ type Store interface {
 	RecordResearchObservation(ctx context.Context, planID, text, source string, observedAt time.Time) (*ResearchObservation, error)
 	// ReviewResearchPlan records the developer's manual comparison to the prediction.
 	ReviewResearchPlan(ctx context.Context, planID, status, summary string) error
+
+	// CreateDecisionBrief starts a feature decision before alternatives are compared.
+	CreateDecisionBrief(ctx context.Context, productID, featureID, desiredOutcome, userProblem, owner string, reviewAt *time.Time) (*DecisionBrief, error)
+	// GetLatestDecisionBrief returns the newest decision brief for a feature.
+	GetLatestDecisionBrief(ctx context.Context, featureID string) (*DecisionBrief, error)
+	// GetDecisionBrief returns a decision brief by ID.
+	GetDecisionBrief(ctx context.Context, decisionID string) (*DecisionBrief, error)
+	// ListDecisionBriefs returns decision history for a feature, newest first.
+	ListDecisionBriefs(ctx context.Context, featureID string) ([]DecisionBrief, error)
+	// AddDecisionAlternative adds a candidate solution to a draft brief.
+	AddDecisionAlternative(ctx context.Context, decisionID, name, userBenefit, strategicFit, uncertainty, effort, dependencies, maintenance string) (*DecisionAlternative, error)
+	// ListDecisionAlternatives returns all candidates for a decision.
+	ListDecisionAlternatives(ctx context.Context, decisionID string) ([]DecisionAlternative, error)
+	// FinalizeDecision records the selected option, decision, and scope boundaries.
+	FinalizeDecision(ctx context.Context, decisionID, alternativeID, status, rationale, scopeIn, scopeOut, changeCondition string) error
+	// ListEvidenceLinksForTarget returns links attached to a decision or assumption.
+	ListEvidenceLinksForTarget(ctx context.Context, targetType, targetID string) ([]EvidenceLink, error)
 }

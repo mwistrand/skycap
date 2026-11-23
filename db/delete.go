@@ -24,6 +24,9 @@ func (s *SQLiteStore) DeleteProduct(ctx context.Context, slug string) error {
 		label string
 		query string
 	}{
+		{"decision evidence links", `DELETE FROM evidence_links WHERE target_type = 'decision' AND target_id IN (SELECT id FROM decision_briefs WHERE feature_id IN (SELECT id FROM features WHERE product_id = ?))`},
+		{"decision alternatives", `DELETE FROM decision_alternatives WHERE decision_id IN (SELECT id FROM decision_briefs WHERE feature_id IN (SELECT id FROM features WHERE product_id = ?))`},
+		{"decision briefs", `DELETE FROM decision_briefs WHERE feature_id IN (SELECT id FROM features WHERE product_id = ?)`},
 		{"research observations", `DELETE FROM research_observations WHERE plan_id IN (SELECT id FROM research_plans WHERE feature_id IN (SELECT id FROM features WHERE product_id = ?))`},
 		{"research plans", `DELETE FROM research_plans WHERE feature_id IN (SELECT id FROM features WHERE product_id = ?)`},
 		{"evidence links", `DELETE FROM evidence_links WHERE finding_id IN (SELECT id FROM evidence_findings WHERE source_id IN (SELECT id FROM evidence_sources WHERE product_id = ?))`},
@@ -68,6 +71,9 @@ func (s *SQLiteStore) DeleteFeature(ctx context.Context, productID, slug string)
 		label string
 		query string
 	}{
+		{"decision evidence links", `DELETE FROM evidence_links WHERE target_type = 'decision' AND target_id IN (SELECT id FROM decision_briefs WHERE feature_id = ?)`},
+		{"decision alternatives", `DELETE FROM decision_alternatives WHERE decision_id IN (SELECT id FROM decision_briefs WHERE feature_id = ?)`},
+		{"decision briefs", `DELETE FROM decision_briefs WHERE feature_id = ?`},
 		{"research observations", `DELETE FROM research_observations WHERE plan_id IN (SELECT id FROM research_plans WHERE feature_id = ?)`},
 		{"research plans", `DELETE FROM research_plans WHERE feature_id = ?`},
 		{"evidence links", `DELETE FROM evidence_links WHERE finding_id IN (SELECT id FROM evidence_findings WHERE source_id IN (SELECT id FROM evidence_sources WHERE feature_id = ?))`},
@@ -99,6 +105,8 @@ func (s *SQLiteStore) DeleteAll(ctx context.Context) error {
 	defer tx.Rollback()
 
 	tables := []string{
+		"decision_alternatives",
+		"decision_briefs",
 		"research_observations",
 		"research_plans",
 		"evidence_links",

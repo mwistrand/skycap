@@ -113,3 +113,12 @@ func suggestNextStep(product *db.Product, feature *db.Feature, productArtifacts,
 	}
 	return ""
 }
+
+func hasArtifact(artifacts []db.Artifact, artifactType string) bool {
+	for _, artifact := range artifacts {
+		if artifact.Type == artifactType {
+			return true
+		}
+	}
+	return false
+}

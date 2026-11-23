@@ -21,7 +21,7 @@ type CommandPalette struct {
 	selected   int            // highlighted index in matches
 	prefix     string         // the command prefix being completed (e.g. "/session ")
 	width      int
-	maxVisible int    // max rows shown at once; 0 means unlimited
+	maxVisible int // max rows shown at once; 0 means unlimited
 	visible    bool
 	closedFor  string // input value when the palette was last closed; suppresses reopening
 }
@@ -333,6 +333,18 @@ func defaultCommandRegistry() []CommandEntry {
 			},
 		},
 		{
+			Name:        "decision",
+			Description: "Compare alternatives and record scope",
+			Subcommands: []CommandEntry{
+				{Name: "create", Description: "Start a decision brief"},
+				{Name: "option", Description: "Add a candidate solution"},
+				{Name: "choose", Description: "Record the decision and scope"},
+				{Name: "link", Description: "Link evidence to the decision"},
+				{Name: "show", Description: "Show the current decision"},
+				{Name: "history", Description: "List prior decisions"},
+			},
+		},
+		{
 			Name:        "model",
 			Description: "Show, list, or switch models",
 			Subcommands: []CommandEntry{
@@ -372,6 +384,7 @@ func defaultCommandRegistry() []CommandEntry {
 				{Name: "glossary", Description: "Domain glossary"},
 				{Name: "deep-dive", Description: "Deep dive on a topic"},
 				{Name: "research-brief", Description: "Research brief"},
+				{Name: "decision-brief", Description: "Decision brief"},
 				{Name: "spec", Description: "Technical specification"},
 				{Name: "stories", Description: "User stories"},
 			},

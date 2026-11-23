@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -98,6 +99,36 @@ Generate a research brief in Markdown with:
 
 Output raw Markdown only.`
 
+// DecisionBriefPrompt is used with the persisted comparison and accepted evidence,
+// so the generated brief can show why a scope was chosen without inventing support.
+const DecisionBriefPrompt = `You are generating a concise decision brief for a feature.
+
+Product context:
+%s
+
+Feature context:
+%s
+
+Persisted decision:
+%s
+
+Candidate solutions:
+%s
+
+Accepted evidence:
+%s
+
+Generate raw Markdown only with:
+1. Decision and desired outcome
+2. User problem
+3. Alternatives considered, including tradeoffs
+4. Chosen option and rationale
+5. Smallest useful scope and explicit exclusions
+6. Unresolved assumptions and what would change the decision
+7. Evidence links and limitations
+
+Do not present inference as an observed customer finding. If evidence is missing, say so.`
+
 // SpecPrompt is the system prompt for generating a feature specification.
 const SpecPrompt = `You are generating a feature specification for a feature that has completed
 discovery with Skycap.
@@ -186,6 +217,75 @@ func BuildGenerationRequest(artifactType string, product *db.Product, feature *d
 		System:    system,
 		Messages:  []Message{{Role: "user", Content: fmt.Sprintf("Generate the %s now.", artifactType)}},
 	}, nil
+}
+
+// DecisionEvidence is a reviewed finding linked to a decision, including the
+// provenance needed to make the generated brief traceable.
+type DecisionEvidence struct {
+	Finding         db.EvidenceFinding
+	Relation        string
+	SourceReference string
+}
+
+// BuildDecisionBriefRequest builds a decision document from persisted, reviewed inputs.
+func BuildDecisionBriefRequest(product *db.Product, feature *db.Feature, decision *db.DecisionBrief, alternatives []db.DecisionAlternative, evidence []DecisionEvidence) CompletionRequest {
+	var decisionText strings.Builder
+	if decision == nil {
+		decisionText.WriteString("No decision has been recorded.")
+	} else {
+		fmt.Fprintf(&decisionText, "Status: %s\nDesired outcome: %s\nUser problem: %s\nOwner: %s\nChosen option: %s\nRationale: %s\nScope in: %s\nScope out: %s\nWhat would change it: %s\nReview date: %s", decision.Status, decision.DesiredOutcome, decision.UserProblem, decision.DecisionOwner, nullString(decision.ChosenOption), nullString(decision.Rationale), nullString(decision.ScopeIn), nullString(decision.ScopeOut), nullString(decision.ChangeCondition), reviewDate(decision.ReviewAt))
+	}
+
+	var alternativesText strings.Builder
+	for _, alternative := range alternatives {
+		fmt.Fprintf(&alternativesText, "- %s%s\n  User benefit: %s\n  Strategic fit: %s\n  Uncertainty: %s\n  Effort: %s\n  Dependencies: %s\n  Maintenance: %s\n", alternative.Name, selectedLabel(alternative.Selected), alternative.UserBenefit, alternative.StrategicFit, alternative.Uncertainty, alternative.Effort, alternative.Dependencies, alternative.Maintenance)
+	}
+	if alternativesText.Len() == 0 {
+		alternativesText.WriteString("(none recorded)")
+	}
+
+	var findingsText strings.Builder
+	for _, item := range evidence {
+		passage := "(no passage)"
+		if item.Finding.PassageID.Valid {
+			passage = item.Finding.PassageID.String
+		}
+		source := item.SourceReference
+		if source == "" {
+			source = "(unknown source)"
+		}
+		fmt.Fprintf(&findingsText, "- finding %s [%s, %s] source %q passage %s: %s\n", item.Finding.ID, item.Relation, item.Finding.Kind, source, passage, item.Finding.Text)
+	}
+	if findingsText.Len() == 0 {
+		findingsText.WriteString("(no accepted evidence linked yet)")
+	}
+
+	return CompletionRequest{
+		MaxTokens: 8192,
+		System:    fmt.Sprintf(DecisionBriefPrompt, formatContext(product), formatFeatureContext(feature), decisionText.String(), alternativesText.String(), findingsText.String()),
+		Messages:  []Message{{Role: "user", Content: "Generate the decision brief now."}},
+	}
+}
+
+func nullString(value sql.NullString) string {
+	if value.Valid {
+		return value.String
+	}
+	return "(not recorded)"
+}
+
+func selectedLabel(selected bool) string {
+	if selected {
+		return " [chosen]"
+	}
+	return ""
+}
+
+func reviewDate(value sql.NullTime) string {
+	if value.Valid {
+		return value.Time.UTC().Format("2006-01-02")
+	}
+	return "(not scheduled)"
 }
 
 func formatContext(p *db.Product) string {

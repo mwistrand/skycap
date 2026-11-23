@@ -154,3 +154,37 @@ type ResearchObservation struct {
 	ObservedAt time.Time
 	CreatedAt  time.Time
 }
+
+// DecisionBrief records the alternatives, rationale, and scope for one feature decision.
+type DecisionBrief struct {
+	ID              string
+	ProductID       string
+	FeatureID       string
+	DesiredOutcome  string
+	UserProblem     string
+	DecisionOwner   string
+	Status          string
+	ChosenOption    sql.NullString
+	Rationale       sql.NullString
+	ScopeIn         sql.NullString
+	ScopeOut        sql.NullString
+	ChangeCondition sql.NullString
+	ReviewAt        sql.NullTime
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// DecisionAlternative is a candidate solution compared in a decision brief.
+type DecisionAlternative struct {
+	ID           string
+	DecisionID   string
+	Name         string
+	UserBenefit  string
+	StrategicFit string
+	Uncertainty  string
+	Effort       string
+	Dependencies string
+	Maintenance  string
+	Selected     bool
+	CreatedAt    time.Time
+}

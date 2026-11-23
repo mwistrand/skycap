@@ -60,6 +60,10 @@ var migrations = []Migration{
 		Version: 6,
 		Up:      applyResearchSchema,
 	},
+	{
+		Version: 7,
+		Up:      applyDecisionSchema,
+	},
 }
 
 // init enforces the invariant Migrate relies on: migrations are in
@@ -413,6 +417,49 @@ func applyResearchSchema(tx *sql.Tx) error {
 	for _, stmt := range statements {
 		if _, err := tx.Exec(stmt); err != nil {
 			return fmt.Errorf("create research schema: %w\nstatement: %s", err, stmt)
+		}
+	}
+	return nil
+}
+
+func applyDecisionSchema(tx *sql.Tx) error {
+	statements := []string{
+		`CREATE TABLE decision_briefs (
+			id              TEXT PRIMARY KEY,
+			product_id      TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+			feature_id      TEXT NOT NULL REFERENCES features(id) ON DELETE CASCADE,
+			desired_outcome TEXT NOT NULL,
+			user_problem    TEXT NOT NULL,
+			decision_owner  TEXT NOT NULL,
+			status          TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'build', 'revise', 'defer', 'stop')),
+			chosen_option   TEXT,
+			rationale       TEXT,
+			scope_in        TEXT,
+			scope_out       TEXT,
+			change_condition TEXT,
+			review_at       DATETIME,
+			created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE decision_alternatives (
+			id            TEXT PRIMARY KEY,
+			decision_id   TEXT NOT NULL REFERENCES decision_briefs(id) ON DELETE CASCADE,
+			name          TEXT NOT NULL,
+			user_benefit  TEXT NOT NULL,
+			strategic_fit TEXT NOT NULL,
+			uncertainty   TEXT NOT NULL,
+			effort        TEXT NOT NULL,
+			dependencies  TEXT NOT NULL,
+			maintenance   TEXT NOT NULL,
+			selected      BOOLEAN NOT NULL DEFAULT 0,
+			created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX idx_decision_briefs_feature_id ON decision_briefs(feature_id, created_at)`,
+		`CREATE INDEX idx_decision_alternatives_decision_id ON decision_alternatives(decision_id, created_at)`,
+	}
+	for _, stmt := range statements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("create decision schema: %w\nstatement: %s", err, stmt)
 		}
 	}
 	return nil

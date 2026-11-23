@@ -283,16 +283,18 @@ func assertTablesExist(t *testing.T, db *sql.DB) {
 	t.Helper()
 
 	expected := map[string]bool{
-		"products":          false,
-		"features":          false,
-		"sessions":          false,
-		"checkpoints":       false,
-		"artifacts":         false,
-		"jira_issues":       false,
-		"evidence_sources":  false,
-		"evidence_passages": false,
-		"evidence_findings": false,
-		"evidence_links":    false,
+		"products":              false,
+		"features":              false,
+		"sessions":              false,
+		"checkpoints":           false,
+		"artifacts":             false,
+		"jira_issues":           false,
+		"evidence_sources":      false,
+		"evidence_passages":     false,
+		"evidence_findings":     false,
+		"evidence_links":        false,
+		"decision_briefs":       false,
+		"decision_alternatives": false,
 	}
 
 	rows, err := db.Query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")

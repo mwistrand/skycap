@@ -19,6 +19,7 @@ var ProductArtifactTypes = map[string]bool{
 // FeatureArtifactTypes is the set of artifact types that can be generated at the feature level.
 var FeatureArtifactTypes = map[string]bool{
 	"research-brief": true,
+	"decision-brief": true,
 	"spec":           true,
 	"stories":        true,
 	"deep-dive":      true, // deep-dive works at both levels
