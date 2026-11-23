@@ -307,6 +307,21 @@ func defaultCommandRegistry() []CommandEntry {
 			},
 		},
 		{
+			Name:        "evidence",
+			Description: "Import and review product evidence",
+			Subcommands: []CommandEntry{
+				{Name: "paste", Description: "Stage pasted notes"},
+				{Name: "file", Description: "Stage a Markdown or text file"},
+				{Name: "url", Description: "Save a URL reference"},
+				{Name: "preview", Description: "Show staged material"},
+				{Name: "extract", Description: "Extract unaccepted findings"},
+				{Name: "list", Description: "List sources and findings"},
+				{Name: "accept", Description: "Accept a finding"},
+				{Name: "correct", Description: "Correct and accept a finding"},
+				{Name: "discard", Description: "Discard a finding"},
+			},
+		},
+		{
 			Name:        "model",
 			Description: "Show, list, or switch models",
 			Subcommands: []CommandEntry{

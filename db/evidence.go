@@ -222,6 +222,19 @@ func (s *SQLiteStore) UpdateEvidenceFinding(ctx context.Context, id, text string
 	return nil
 }
 
+// DeleteEvidenceFinding discards a finding without deleting the source or
+// passage it came from. Any links are removed by the FK cascade.
+func (s *SQLiteStore) DeleteEvidenceFinding(ctx context.Context, id string) error {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM evidence_findings WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete evidence finding: %w", err)
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return fmt.Errorf("delete evidence finding: finding %q not found", id)
+	}
+	return nil
+}
+
 // LinkEvidenceFinding records how a finding bears on an assumption or decision.
 func (s *SQLiteStore) LinkEvidenceFinding(ctx context.Context, findingID, targetType, targetID, relation string) (*EvidenceLink, error) {
 	if !evidenceTargetTypes[targetType] {

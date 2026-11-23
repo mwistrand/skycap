@@ -83,6 +83,8 @@ type Store interface {
 	ListEvidenceFindings(ctx context.Context, productID string, featureID *string) ([]EvidenceFinding, error)
 	// UpdateEvidenceFinding corrects a finding without changing its original text.
 	UpdateEvidenceFinding(ctx context.Context, id, text string, accepted bool) error
+	// DeleteEvidenceFinding discards an extracted finding while preserving its source passage.
+	DeleteEvidenceFinding(ctx context.Context, id string) error
 	// LinkEvidenceFinding links a finding to an assumption or decision.
 	LinkEvidenceFinding(ctx context.Context, findingID, targetType, targetID, relation string) (*EvidenceLink, error)
 	// ListEvidenceLinks returns all links for a finding.

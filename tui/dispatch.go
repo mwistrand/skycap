@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,16 +26,34 @@ type GenerationMeta struct {
 	FeatureID    *string
 }
 
+// EvidenceImport is transient selected material waiting for extraction.
+type EvidenceImport struct {
+	Reference string
+	Content   string
+	ProductID string
+	FeatureID string
+}
+
+// EvidenceExtractionMeta tracks a selected source while its provider request
+// is in flight. The source is not persisted until the response validates.
+type EvidenceExtractionMeta struct {
+	Reference string
+	Content   string
+	ProductID string
+	FeatureID *string
+}
+
 // CommandResult holds the output of a slash-command handler.
 type CommandResult struct {
-	ChatMessages  []ChatMessage
-	SetProduct    *string // product slug (nil = no change)
-	SetFeature    *string // feature slug (nil = no change, "" = clear)
-	StreamRequest *ai.CompletionRequest
-	Generation    *GenerationMeta // non-nil if this is a generation stream
-	Cmd           tea.Cmd         // optional async command to execute
-	Quit          bool
-	Err           error
+	ChatMessages       []ChatMessage
+	SetProduct         *string // product slug (nil = no change)
+	SetFeature         *string // feature slug (nil = no change, "" = clear)
+	StreamRequest      *ai.CompletionRequest
+	Generation         *GenerationMeta // non-nil if this is a generation stream
+	EvidenceExtraction *EvidenceExtractionMeta
+	Cmd                tea.Cmd // optional async command to execute
+	Quit               bool
+	Err                error
 }
 
 // tryDispatchCommand checks if input is a slash command and handles it.
@@ -101,6 +120,8 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 		return a.handleProductCmd(ctx, args)
 	case "feature":
 		return a.handleFeatureCmd(ctx, args)
+	case "evidence":
+		return a.handleEvidenceCmd(ctx, args)
 	case "status":
 		return a.handleStatusCmd(ctx)
 	case "session":
@@ -484,6 +505,205 @@ func (a *App) handleFeatureNew(ctx context.Context, args []string, p *db.Product
 		ChatMessages: msgs,
 		SetFeature:   &f.Slug,
 	}
+}
+
+const maxEvidenceImportSize = 256 * 1024
+
+// handleEvidenceCmd implements the manual evidence notebook workflow. A
+// source is staged and previewed first; only /evidence extract sends its exact
+// contents to the configured provider.
+func (a *App) handleEvidenceCmd(ctx context.Context, args []string) *CommandResult {
+	if a.ctx == nil || a.ctx.ProductSlug == "" {
+		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
+	}
+	p, feature, featureID, err := a.evidenceContext(ctx)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if len(args) == 0 {
+		return &CommandResult{Err: fmt.Errorf("usage: /evidence <paste|file|url|preview|extract|list|accept|correct|discard>")}
+	}
+
+	switch args[0] {
+	case "paste":
+		content := strings.TrimSpace(strings.Join(args[1:], " "))
+		if content == "" {
+			return &CommandResult{Err: fmt.Errorf("usage: /evidence paste <notes>")}
+		}
+		if len(content) > maxEvidenceImportSize {
+			return &CommandResult{Err: fmt.Errorf("pasted evidence is %d bytes; max is %d", len(content), maxEvidenceImportSize)}
+		}
+		a.pendingEvidence = &EvidenceImport{Reference: "pasted notes", Content: content, ProductID: p.ID, FeatureID: evidenceFeatureID(featureID)}
+		return sysMsg(formatEvidencePreview(a.pendingEvidence))
+
+	case "file":
+		if len(args) < 2 {
+			return &CommandResult{Err: fmt.Errorf("usage: /evidence file <path>")}
+		}
+		path := args[1]
+		ext := strings.ToLower(filepath.Ext(path))
+		if ext != ".md" && ext != ".markdown" && ext != ".txt" {
+			return &CommandResult{Err: fmt.Errorf("evidence file must be Markdown or text (.md, .markdown, .txt)")}
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("stat evidence file: %w", err)}
+		}
+		if info.IsDir() {
+			return &CommandResult{Err: fmt.Errorf("evidence path is a directory: %s", path)}
+		}
+		if info.Size() > maxEvidenceImportSize {
+			return &CommandResult{Err: fmt.Errorf("evidence file is %d bytes; max is %d", info.Size(), maxEvidenceImportSize)}
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("read evidence file: %w", err)}
+		}
+		a.pendingEvidence = &EvidenceImport{Reference: path, Content: string(content), ProductID: p.ID, FeatureID: evidenceFeatureID(featureID)}
+		return sysMsg(formatEvidencePreview(a.pendingEvidence))
+
+	case "url":
+		if len(args) != 2 {
+			return &CommandResult{Err: fmt.Errorf("usage: /evidence url <http(s)://...>")}
+		}
+		u, err := url.Parse(args[1])
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return &CommandResult{Err: fmt.Errorf("evidence URL must be an http or https URL")}
+		}
+		if _, err := a.store.CreateEvidenceSource(ctx, p.ID, featureID, args[1], nil, ""); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg("Saved URL as an evidence reference. Skycap did not retrieve its contents.")
+
+	case "preview":
+		if a.pendingEvidence == nil {
+			return &CommandResult{Err: fmt.Errorf("no evidence staged — use /evidence paste or /evidence file first")}
+		}
+		return sysMsg(formatEvidencePreview(a.pendingEvidence))
+
+	case "extract":
+		if a.pendingEvidence == nil {
+			return &CommandResult{Err: fmt.Errorf("no evidence staged — use /evidence paste or /evidence file first")}
+		}
+		if a.pendingEvidence.ProductID != p.ID || a.pendingEvidence.FeatureID != evidenceFeatureID(featureID) {
+			return &CommandResult{Err: fmt.Errorf("staged evidence belongs to a different product or feature")}
+		}
+		if a.aiClient == nil || a.activeModel == "" {
+			return &CommandResult{Err: fmt.Errorf("select an AI provider and model before extracting evidence")}
+		}
+		req := ai.BuildEvidenceExtractionRequest(p, feature, a.pendingEvidence.Reference, a.pendingEvidence.Content)
+		return &CommandResult{
+			ChatMessages:  []ChatMessage{{Role: RoleCommand, Content: fmt.Sprintf("/evidence extract · sending selected material from %s", a.pendingEvidence.Reference)}},
+			StreamRequest: &req,
+			EvidenceExtraction: &EvidenceExtractionMeta{
+				Reference: a.pendingEvidence.Reference,
+				Content:   a.pendingEvidence.Content,
+				ProductID: p.ID,
+				FeatureID: featureID,
+			},
+		}
+
+	case "list":
+		sources, err := a.store.ListEvidenceSources(ctx, p.ID, featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		findings, err := a.store.ListEvidenceFindings(ctx, p.ID, featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if len(sources) == 0 && len(findings) == 0 {
+			return sysMsg("No evidence yet. Use /evidence paste or /evidence file to add a source.")
+		}
+		var lines []string
+		for _, source := range sources {
+			lines = append(lines, fmt.Sprintf("  Source %s — %s", source.ID, source.Reference))
+		}
+		for _, finding := range findings {
+			state := "pending"
+			if finding.Accepted {
+				state = "accepted"
+			}
+			line := fmt.Sprintf("  Finding %s [source %s, %s/%s] — %s", finding.ID, finding.SourceID, finding.Kind, state, truncate(finding.Text, 120))
+			if finding.Text != finding.OriginalText {
+				line += fmt.Sprintf(" (original: %s)", truncate(finding.OriginalText, 80))
+			}
+			lines = append(lines, line)
+		}
+		return sysMsg("Evidence:\n" + strings.Join(lines, "\n"))
+
+	case "accept", "discard", "correct":
+		if len(args) < 2 {
+			return &CommandResult{Err: fmt.Errorf("usage: /evidence %s <finding-id> [corrected text]", args[0])}
+		}
+		finding, err := a.findEvidenceFinding(ctx, p.ID, featureID, args[1])
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		switch args[0] {
+		case "accept":
+			err = a.store.UpdateEvidenceFinding(ctx, finding.ID, finding.Text, true)
+		case "discard":
+			err = a.store.DeleteEvidenceFinding(ctx, finding.ID)
+		case "correct":
+			if len(args) < 3 {
+				return &CommandResult{Err: fmt.Errorf("usage: /evidence correct <finding-id> <corrected text>")}
+			}
+			err = a.store.UpdateEvidenceFinding(ctx, finding.ID, strings.Join(args[2:], " "), true)
+		}
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(fmt.Sprintf("Evidence finding %s %sed.", finding.ID, map[string]string{"accept": "accept", "correct": "correct", "discard": "discard"}[args[0]]))
+
+	default:
+		return &CommandResult{Err: fmt.Errorf("unknown evidence command %q", args[0])}
+	}
+}
+
+func (a *App) evidenceContext(ctx context.Context) (*db.Product, *db.Feature, *string, error) {
+	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("get product: %w", err)
+	}
+	if p == nil {
+		return nil, nil, nil, fmt.Errorf("product %q not found", a.ctx.ProductSlug)
+	}
+	if a.ctx.FeatureSlug == "" {
+		return p, nil, nil, nil
+	}
+	f, err := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("get feature: %w", err)
+	}
+	if f == nil {
+		return nil, nil, nil, fmt.Errorf("feature %q not found", a.ctx.FeatureSlug)
+	}
+	return p, f, &f.ID, nil
+}
+
+func evidenceFeatureID(id *string) string {
+	if id == nil {
+		return ""
+	}
+	return *id
+}
+
+func (a *App) findEvidenceFinding(ctx context.Context, productID string, featureID *string, id string) (*db.EvidenceFinding, error) {
+	findings, err := a.store.ListEvidenceFindings(ctx, productID, featureID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range findings {
+		if findings[i].ID == id {
+			return &findings[i], nil
+		}
+	}
+	return nil, fmt.Errorf("evidence finding %q not found in the active context", id)
+}
+
+func formatEvidencePreview(imported *EvidenceImport) string {
+	return fmt.Sprintf("Selected evidence: %s (%d bytes)\n\nThis exact material will be sent to the configured AI provider only after /evidence extract.\n\n---\n%s\n---", imported.Reference, len(imported.Content), imported.Content)
 }
 
 // handleExportCmd dispatches /export subcommands.
@@ -1454,6 +1674,7 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
 	help := `Available commands:
   /product <new|open|list|info>   Manage products
   /feature <new|open|list|info>   Manage features
+  /evidence <paste|file|url|...>  Import and review evidence
   /provider [<name>]              Switch AI provider
   /model [list|<name>]            Show, list, or switch models
   /session <start|list|recap|checkpoint|resume|delete|history|reset>
@@ -1573,6 +1794,7 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 		a.streaming = true
 		a.streamBuf.Reset()
 		a.generation = result.Generation
+		a.evidenceExtraction = result.EvidenceExtraction
 		a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
 
 		client := a.aiClient

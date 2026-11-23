@@ -194,6 +194,44 @@ func TestEvidenceValidation(t *testing.T) {
 	}
 }
 
+func TestDeleteEvidenceFindingPreservesPassage(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	p, err := store.CreateProduct(ctx, "app", "App", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := store.CreateEvidenceSource(ctx, p.ID, nil, "notes.md", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	passage, err := store.RecordEvidencePassage(ctx, source.ID, "The original passage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	finding, err := store.RecordEvidenceFinding(ctx, source.ID, &passage.ID, "inference", "A hypothesis", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteEvidenceFinding(ctx, finding.ID); err != nil {
+		t.Fatal(err)
+	}
+	findings, err := store.ListEvidenceFindings(ctx, p.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("findings = %d, want 0", len(findings))
+	}
+	passages, err := store.ListEvidencePassages(ctx, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(passages) != 1 || passages[0].Text != "The original passage" {
+		t.Fatalf("passages = %+v, want original passage", passages)
+	}
+}
+
 func TestEvidenceMigrationFromV4(t *testing.T) {
 	d, err := OpenSQLite(":memory:")
 	if err != nil {

@@ -68,6 +68,7 @@ skycap version
 | `/init {product name}` | Create `.skycaprc` |
 | `/product <new\|open\|list\|info>` | Manage products |
 | `/feature <new\|open\|list\|info>` | Manage features within a product |
+| `/evidence <paste\|file\|url\|...>` | Import and review sourced evidence |
 | `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
@@ -80,6 +81,10 @@ skycap version
 | `/exit` | Exit the terminal UI |
 
 Typing `/` in the prompt opens an autocomplete palette. Use the arrow keys to navigate, Tab or Enter to complete, and Escape to dismiss.
+
+### Evidence notebook
+
+Stage pasted notes or a selected Markdown/text file with `/evidence paste <notes>` or `/evidence file <path>`. Skycap previews the exact material before `/evidence extract` sends it to the configured provider. Extracted quotations, observations, and inferences remain unaccepted until reviewed with `/evidence list`, `/evidence accept`, `/evidence correct`, or `/evidence discard`. `/evidence url <url>` stores a reference without retrieving it.
 
 ### AI-guided intake
 

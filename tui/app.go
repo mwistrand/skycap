@@ -58,6 +58,9 @@ type App struct {
 	pendingResumeContinue bool                  // true when waiting for y/N after session resume
 	followUpAttempted     bool                  // true after one ephemeral follow-up to prevent loops
 	generation            *GenerationMeta       // non-nil when streaming a generation (not conversation)
+
+	evidenceExtraction *EvidenceExtractionMeta
+	pendingEvidence    *EvidenceImport
 	// checkpointWarned suppresses the auto-checkpoint chat warning
 	// after its first appearance. Auto-checkpoint runs after every AI
 	// response, so a persistent DB failure (locked file, full disk)
@@ -314,6 +317,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.streaming = false
 			a.endStream()
 			a.chatView.replaceLastAIMessage("")
+			a.evidenceExtraction = nil
 			a.chatView.AddMessage(ChatMessage{
 				Role:    RoleSystem,
 				Content: "✗ " + msg.Err.Error(),
@@ -350,6 +354,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				Role:    RoleArtifact,
 				Content: fmt.Sprintf("↳ %s/%s   %d words · generated", msg.basePath, msg.relPath, msg.wordCount),
 			})
+		}
+		return a, nil
+
+	case evidenceExtractionCompletedMsg:
+		if msg.err != nil {
+			a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: "✗ Evidence extraction failed: " + msg.err.Error()})
+		} else {
+			a.pendingEvidence = nil
+			a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: fmt.Sprintf("✓ Imported %s with %d unaccepted finding(s). Review them with /evidence list, then /evidence accept, /evidence correct, or /evidence discard.", msg.reference, msg.findings)})
 		}
 		return a, nil
 
@@ -637,6 +650,7 @@ func (a *App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 		a.streamCh = nil
 		a.streamToolUsed = false
 		a.followUpAttempted = false
+		a.evidenceExtraction = nil
 		return a, nil
 	}
 
@@ -707,7 +721,10 @@ func (a *App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 
 		var cmds []tea.Cmd
 		sessionChanged := false
-		if a.generation != nil {
+		if a.evidenceExtraction != nil {
+			cmds = append(cmds, a.completeEvidenceExtractionCmd(content, a.evidenceExtraction))
+			a.evidenceExtraction = nil
+		} else if a.generation != nil {
 			// Generation streams produce an artifact, not a conversation
 			// turn, so no checkpoint is needed here.
 			cmds = append(cmds, a.completeGenerationCmd(content))
@@ -806,6 +823,38 @@ func (a *App) completeGenerationCmd(content string) tea.Cmd {
 			basePath: basePath, relPath: relPath,
 			wordCount: wordCount,
 		}
+	}
+}
+
+// completeEvidenceExtractionCmd validates the provider response and then
+// persists the source, original passage, and unaccepted findings. Validation
+// happens before the first write so a malformed response cannot create a
+// source with no inspectable extraction.
+func (a *App) completeEvidenceExtractionCmd(content string, meta *EvidenceExtractionMeta) tea.Cmd {
+	if meta == nil || content == "" {
+		return nil
+	}
+	store := a.store
+	bgCtx := a.bgCtx
+	return func() tea.Msg {
+		findings, err := ai.ParseEvidenceFindings(content)
+		if err != nil {
+			return evidenceExtractionCompletedMsg{reference: meta.Reference, err: err}
+		}
+		source, err := store.CreateEvidenceSource(bgCtx, meta.ProductID, meta.FeatureID, meta.Reference, nil, "")
+		if err != nil {
+			return evidenceExtractionCompletedMsg{reference: meta.Reference, err: err}
+		}
+		passage, err := store.RecordEvidencePassage(bgCtx, source.ID, meta.Content)
+		if err != nil {
+			return evidenceExtractionCompletedMsg{reference: meta.Reference, err: err}
+		}
+		for _, extracted := range findings {
+			if _, err := store.RecordEvidenceFinding(bgCtx, source.ID, &passage.ID, extracted.Kind, extracted.Text, false); err != nil {
+				return evidenceExtractionCompletedMsg{reference: meta.Reference, err: err}
+			}
+		}
+		return evidenceExtractionCompletedMsg{reference: meta.Reference, findings: len(findings)}
 	}
 }
 

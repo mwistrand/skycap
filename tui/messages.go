@@ -51,6 +51,14 @@ type generationCompletedMsg struct {
 	err       error
 }
 
+// evidenceExtractionCompletedMsg is the result of parsing and persisting a
+// selected source's provider response.
+type evidenceExtractionCompletedMsg struct {
+	reference string
+	findings  int
+	err       error
+}
+
 // intakeToolProcessedMsg is the result of an async intake-tool merge.
 // justCompleted is true on the transition from incomplete to complete
 // so the next-steps card fires exactly once.
