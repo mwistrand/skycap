@@ -72,6 +72,8 @@ skycap version
 | `/research <plan\|observe\|review\|history\|show>` | Plan and review feature research |
 | `/outcome <plan\|observe\|review\|show>` | Define and review feature outcomes |
 | `/next <set\|show\|clear>` | Save the next consequential action |
+| `/roadmap <context\|add\|move\|remove\|show>` | Set product direction and priorities |
+| `/launch <create\|draft\|check\|update\|status\|show>` | Review launch readiness and adoption |
 | `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |

@@ -295,6 +295,10 @@ func assertTablesExist(t *testing.T, db *sql.DB) {
 		"evidence_links":        false,
 		"decision_briefs":       false,
 		"decision_alternatives": false,
+		"roadmap_context":       false,
+		"roadmap_items":         false,
+		"launch_reviews":        false,
+		"launch_checks":         false,
 	}
 
 	rows, err := db.Query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")

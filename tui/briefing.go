@@ -27,6 +27,8 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 	var featureID *string
 	var outcome *db.OutcomeMeasure
 	var nextAction *db.NextAction
+	var launch *db.LaunchReview
+	roadmap, _ := store.GetRoadmap(ctx, p.ID)
 	if appCtx.FeatureSlug != "" {
 		f, _ := store.GetFeature(ctx, p.ID, appCtx.FeatureSlug)
 		if f != nil {
@@ -34,6 +36,7 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 			featureID = &f.ID
 			outcome, _ = store.GetOutcomeMeasure(ctx, f.ID)
 			nextAction, _ = store.GetNextAction(ctx, f.ID)
+			launch, _ = store.GetLatestLaunchReview(ctx, f.ID)
 		}
 	}
 
@@ -41,7 +44,7 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 	sessions, _ := store.ListSessions(ctx, p.ID, featureID)
 	if len(sessions) == 0 {
 		// Product exists but no sessions — show minimal briefing.
-		return minimalBriefing(p, feature, outcome, nextAction)
+		return minimalBriefing(p, feature, roadmap, outcome, nextAction, launch)
 	}
 
 	latestSession := sessions[0]
@@ -97,8 +100,11 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 	sb.WriteString("\n  Intake progress:\n")
 	sb.WriteString(formatIntakeProgress(intakeData, isFeature))
 	sb.WriteString("\n")
-	if outcome != nil || nextAction != nil {
+	if roadmap != nil || outcome != nil || nextAction != nil || launch != nil {
 		sb.WriteString("\n  Product loop:\n")
+		if roadmap != nil {
+			sb.WriteString("    ▸ Roadmap saved; review priorities with /roadmap show\n")
+		}
 		if outcome != nil {
 			sb.WriteString(fmt.Sprintf("    ▸ Outcome: %s; review %s", outcome.Status, outcome.ReviewAt.UTC().Format("2006-01-02")))
 			if !outcome.ReviewAt.After(time.Now().UTC()) && outcome.Status == "planned" {
@@ -108,6 +114,13 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 		}
 		if nextAction != nil {
 			sb.WriteString(fmt.Sprintf("    ▸ Next action: %s (%s), review %s\n", nextAction.Action, nextAction.Owner, nextAction.ReviewAt.UTC().Format("2006-01-02")))
+		}
+		if launch != nil {
+			sb.WriteString(fmt.Sprintf("    ▸ Launch: %s; review %s", launch.Status, launch.FollowUpAt.UTC().Format("2006-01-02")))
+			if !launch.FollowUpAt.After(time.Now().UTC()) && launch.Status != "reviewed" {
+				sb.WriteString(" — due now")
+			}
+			sb.WriteByte('\n')
 		}
 	}
 
@@ -148,19 +161,25 @@ func noProductBriefing() []ChatMessage {
 }
 
 // minimalBriefing returns a card for a product with no sessions yet.
-func minimalBriefing(p *db.Product, feature *db.Feature, outcome *db.OutcomeMeasure, nextAction *db.NextAction) []ChatMessage {
+func minimalBriefing(p *db.Product, feature *db.Feature, roadmap *db.Roadmap, outcome *db.OutcomeMeasure, nextAction *db.NextAction, launch *db.LaunchReview) []ChatMessage {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Welcome back — %s\n\n", p.Name))
 	if feature != nil {
 		sb.WriteString(fmt.Sprintf("  Feature: %s\n", feature.Name))
 	}
-	if outcome != nil || nextAction != nil {
+	if roadmap != nil || outcome != nil || nextAction != nil || launch != nil {
 		sb.WriteString("\n  Product loop:\n")
+		if roadmap != nil {
+			sb.WriteString("    ▸ Roadmap saved; review priorities with /roadmap show\n")
+		}
 		if outcome != nil {
 			sb.WriteString(fmt.Sprintf("    ▸ Outcome: %s; review %s\n", outcome.Status, outcome.ReviewAt.UTC().Format("2006-01-02")))
 		}
 		if nextAction != nil {
 			sb.WriteString(fmt.Sprintf("    ▸ Next action: %s (%s)\n", nextAction.Action, nextAction.Owner))
+		}
+		if launch != nil {
+			sb.WriteString(fmt.Sprintf("    ▸ Launch: %s; review %s\n", launch.Status, launch.FollowUpAt.UTC().Format("2006-01-02")))
 		}
 	}
 	sb.WriteString("  No sessions yet.\n\n")

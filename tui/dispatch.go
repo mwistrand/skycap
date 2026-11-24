@@ -131,6 +131,10 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 		return a.handleOutcomeCmd(ctx, args)
 	case "next":
 		return a.handleNextCmd(ctx, args)
+	case "roadmap":
+		return a.handleRoadmapCmd(ctx, args)
+	case "launch":
+		return a.handleLaunchCmd(ctx, args)
 	case "status":
 		return a.handleStatusCmd(ctx)
 	case "session":
@@ -309,6 +313,198 @@ func (a *App) handleNextCmd(ctx context.Context, args []string) *CommandResult {
 	}
 }
 
+// handleRoadmapCmd keeps one product strategy context and a small revisable roadmap.
+func (a *App) handleRoadmapCmd(ctx context.Context, args []string) *CommandResult {
+	if len(args) == 0 || args[0] == "help" {
+		return sysMsg(roadmapHelp())
+	}
+	p, _, _, err := a.evidenceContext(ctx)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	switch args[0] {
+	case "context":
+		if len(args) != 8 {
+			return &CommandResult{Err: fmt.Errorf("usage: /roadmap context <vision> <target-segment> <customer-outcomes> <business-outcomes> <strategic-bets> <constraints> <tradeoffs>")}
+		}
+		roadmap, err := a.store.SetRoadmapContext(ctx, p.ID, args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(formatRoadmap(roadmap, nil))
+
+	case "add":
+		if len(args) != 8 {
+			return &CommandResult{Err: fmt.Errorf("usage: /roadmap add <now|next|later> <initiative> <outcome> <rationale> <uncertainty> <dependencies> <effort>")}
+		}
+		item, err := a.store.AddRoadmapItem(ctx, p.ID, args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(formatRoadmapItem(item))
+
+	case "move":
+		if len(args) != 3 {
+			return &CommandResult{Err: fmt.Errorf("usage: /roadmap move <item-id> <now|next|later>")}
+		}
+		if err := a.store.UpdateRoadmapItemStage(ctx, p.ID, args[1], args[2]); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(fmt.Sprintf("Moved roadmap item %s to %s.", args[1], args[2]))
+
+	case "remove":
+		if len(args) != 2 {
+			return &CommandResult{Err: fmt.Errorf("usage: /roadmap remove <item-id>")}
+		}
+		if err := a.store.DeleteRoadmapItem(ctx, p.ID, args[1]); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(fmt.Sprintf("Removed roadmap item %s.", args[1]))
+
+	case "show":
+		if len(args) != 1 {
+			return &CommandResult{Err: fmt.Errorf("usage: /roadmap show")}
+		}
+		roadmap, err := a.store.GetRoadmap(ctx, p.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		items, err := a.store.ListRoadmapItems(ctx, p.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if roadmap == nil && len(items) == 0 {
+			return sysMsg("No roadmap yet. Use /roadmap context and /roadmap add to record product direction and priorities.")
+		}
+		return sysMsg(formatRoadmap(roadmap, items))
+
+	default:
+		return &CommandResult{Err: fmt.Errorf("unknown roadmap command %q", args[0])}
+	}
+}
+
+// handleLaunchCmd records a manual, evidence-backed readiness and adoption review.
+func (a *App) handleLaunchCmd(ctx context.Context, args []string) *CommandResult {
+	if len(args) == 0 || args[0] == "help" {
+		return sysMsg(launchHelp())
+	}
+	p, feature, featureID, err := a.evidenceContext(ctx)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if feature == nil || featureID == nil {
+		return &CommandResult{Err: fmt.Errorf("/launch requires an active feature — run /feature open <slug> first")}
+	}
+	switch args[0] {
+	case "create", "start":
+		if len(args) != 7 {
+			return &CommandResult{Err: fmt.Errorf("usage: /launch create <audience> <risk> <benefit> <discovery> <onboarding> <YYYY-MM-DD>")}
+		}
+		followUpAt, err := time.Parse("2006-01-02", args[6])
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("follow-up date must use YYYY-MM-DD: %w", err)}
+		}
+		review, err := a.store.CreateLaunchReview(ctx, p.ID, *featureID, args[1], args[2], args[3], args[4], args[5], followUpAt)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(formatLaunchReview(review, nil))
+
+	case "draft":
+		if len(args) != 4 {
+			return &CommandResult{Err: fmt.Errorf("usage: /launch draft <positioning> <release-notes> <support-guidance>")}
+		}
+		review, err := a.store.GetLatestLaunchReview(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if review == nil {
+			return &CommandResult{Err: fmt.Errorf("no launch review — use /launch create first")}
+		}
+		if err := a.store.UpdateLaunchDraft(ctx, review.ID, args[1], args[2], args[3]); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg("Saved launch positioning, release notes, and support guidance.")
+
+	case "check":
+		if len(args) < 4 || len(args) > 5 {
+			return &CommandResult{Err: fmt.Errorf("usage: /launch check <category> <item> <owner> [evidence]")}
+		}
+		review, err := a.store.GetLatestLaunchReview(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if review == nil {
+			return &CommandResult{Err: fmt.Errorf("no launch review — use /launch create first")}
+		}
+		check, err := a.store.AddLaunchCheck(ctx, review.ID, args[1], args[2], args[3], optionalArg(args, 4))
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(fmt.Sprintf("Added launch check %s [%s] for %s.", check.ID, check.Category, check.Owner))
+
+	case "update":
+		if len(args) < 3 || len(args) > 4 {
+			return &CommandResult{Err: fmt.Errorf("usage: /launch update <check-id> <pending|done|blocked|na> [evidence|clear]")}
+		}
+		review, err := a.store.GetLatestLaunchReview(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if review == nil {
+			return &CommandResult{Err: fmt.Errorf("no launch review — use /launch create first")}
+		}
+		var evidence *string
+		if len(args) == 4 {
+			value := args[3]
+			if value == "clear" {
+				value = ""
+			}
+			evidence = &value
+		}
+		if err := a.store.UpdateLaunchCheck(ctx, review.ID, args[1], args[2], evidence); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(fmt.Sprintf("Updated launch check %s: %s.", args[1], args[2]))
+
+	case "status":
+		if len(args) < 3 {
+			return &CommandResult{Err: fmt.Errorf("usage: /launch status <draft|ready|launched|reviewed> <summary>")}
+		}
+		review, err := a.store.GetLatestLaunchReview(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if review == nil {
+			return &CommandResult{Err: fmt.Errorf("no launch review — use /launch create first")}
+		}
+		if err := a.store.SetLaunchStatus(ctx, review.ID, args[1], strings.Join(args[2:], " ")); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(fmt.Sprintf("Recorded launch status: %s.", args[1]))
+
+	case "show":
+		if len(args) != 1 {
+			return &CommandResult{Err: fmt.Errorf("usage: /launch show")}
+		}
+		review, err := a.store.GetLatestLaunchReview(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if review == nil {
+			return sysMsg("No launch review yet. Use /launch create to plan readiness and adoption.")
+		}
+		checks, err := a.store.ListLaunchChecks(ctx, review.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(formatLaunchReview(review, checks))
+
+	default:
+		return &CommandResult{Err: fmt.Errorf("unknown launch command %q", args[0])}
+	}
+}
+
 // handleProductCmd dispatches /product subcommands.
 func (a *App) handleProductCmd(ctx context.Context, args []string) *CommandResult {
 	if len(args) == 0 {
@@ -479,6 +675,13 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 	sb.WriteString("  ──────────────────────────────────\n")
 	sb.WriteString(formatIntakeProgress(p.IntakeData, false))
 	sb.WriteString("\n")
+	roadmap, err := a.store.GetRoadmap(ctx, p.ID)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if roadmap != nil {
+		sb.WriteString("\n  Roadmap: saved — /roadmap show\n")
+	}
 
 	// Track feature state for suggested next step.
 	var activeFeature *db.Feature
@@ -486,6 +689,7 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 	var activeDecision *db.DecisionBrief
 	var activeOutcome *db.OutcomeMeasure
 	var activeNextAction *db.NextAction
+	var activeLaunch *db.LaunchReview
 
 	if a.ctx.FeatureSlug != "" {
 		f, err := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
@@ -499,6 +703,10 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 				return &CommandResult{Err: err}
 			}
 			activeNextAction, err = a.store.GetNextAction(ctx, f.ID)
+			if err != nil {
+				return &CommandResult{Err: err}
+			}
+			activeLaunch, err = a.store.GetLatestLaunchReview(ctx, f.ID)
 			if err != nil {
 				return &CommandResult{Err: err}
 			}
@@ -547,6 +755,12 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 		if activeNextAction != nil {
 			sb.WriteString(fmt.Sprintf("  Next action: %s (%s, review %s)\n", activeNextAction.Action, activeNextAction.Owner, activeNextAction.ReviewAt.UTC().Format("2006-01-02")))
 		}
+		if activeLaunch != nil {
+			sb.WriteString(fmt.Sprintf("  Launch: %s — follow-up %s\n", activeLaunch.Status, activeLaunch.FollowUpAt.UTC().Format("2006-01-02")))
+			if activeLaunch.Status != "reviewed" && !activeLaunch.FollowUpAt.After(time.Now().UTC()) {
+				sb.WriteString("  Launch review is due.\n")
+			}
+		}
 	}
 
 	// Suggested next step.
@@ -565,7 +779,13 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 			suggestion = "Review the observed outcome → /outcome show"
 		case activeNextAction == nil:
 			suggestion = "Save the next consequential action → /next set ..."
+		case activeLaunch == nil:
+			suggestion = "Review launch readiness → /launch create ..."
+		case activeLaunch.Status == "draft":
+			suggestion = "Complete launch checks → /launch check ..."
 		}
+	} else if p.IntakeComplete && roadmap == nil {
+		suggestion = "Set product direction → /roadmap context ..."
 	}
 	if suggestion != "" {
 		sb.WriteString(fmt.Sprintf("\n  Suggested next step: %s\n", suggestion))
@@ -1312,6 +1532,91 @@ func nextActionHelp() string {
   /next clear
 
 Only one action is shown for the active feature; setting another replaces it.`
+}
+
+func roadmapHelp() string {
+	return `Product roadmap
+
+  /roadmap context <vision> <target-segment> <customer-outcomes> <business-outcomes> <strategic-bets> <constraints> <tradeoffs>
+  /roadmap add <now|next|later> <initiative> <outcome> <rationale> <uncertainty> <dependencies> <effort>
+  /roadmap move <item-id> <now|next|later>
+  /roadmap remove <item-id>
+  /roadmap show
+
+Use developer-supplied effort and constraints. The order is a revisable choice, not an AI-generated score.`
+}
+
+func formatRoadmap(roadmap *db.Roadmap, items []db.RoadmapItem) string {
+	var sb strings.Builder
+	sb.WriteString("Product roadmap\n")
+	if roadmap != nil {
+		sb.WriteString(fmt.Sprintf("\n  Vision: %s\n  Target segment: %s\n  Customer outcomes: %s\n  Business outcomes: %s\n  Strategic bets: %s\n  Constraints: %s\n  Tradeoffs: %s\n", roadmap.Vision, roadmap.TargetSegment, roadmap.CustomerOutcomes, roadmap.BusinessOutcomes, roadmap.StrategicBets, roadmap.Constraints, roadmap.Tradeoffs))
+	}
+	if len(items) == 0 {
+		sb.WriteString("\n  Initiatives: none yet\n")
+		return sb.String()
+	}
+	sb.WriteString("\n  Initiatives:\n")
+	for _, item := range items {
+		sb.WriteString(fmt.Sprintf("    • %s [%s] %s — outcome: %s; rationale: %s; uncertainty: %s; dependencies: %s; effort: %s\n", item.ID, strings.ToUpper(item.Stage), item.Initiative, item.Outcome, item.Rationale, item.Uncertainty, item.Dependencies, item.Effort))
+	}
+	return sb.String()
+}
+
+func formatRoadmapItem(item *db.RoadmapItem) string {
+	return fmt.Sprintf("Added roadmap item [%s] %s — %s\n  ID: %s\n  Rationale: %s\n  Uncertainty: %s\n  Dependencies: %s\n  Effort: %s", strings.ToUpper(item.Stage), item.Initiative, item.Outcome, item.ID, item.Rationale, item.Uncertainty, item.Dependencies, item.Effort)
+}
+
+func launchHelp() string {
+	return `Launch review (feature scope)
+
+  /launch create <audience> <risk> <benefit> <discovery> <onboarding> <YYYY-MM-DD>
+  /launch draft <positioning> <release-notes> <support-guidance>
+  /launch check <category> <item> <owner> [evidence]
+  /launch update <check-id> <pending|done|blocked|na> [evidence|clear]
+  /launch status <draft|ready|launched|reviewed> <summary>
+  /launch show
+
+Categories: beta-feedback, journey, defects, security, infrastructure, instrumentation, rollout, rollback, support, communication.`
+}
+
+func formatLaunchReview(review *db.LaunchReview, checks []db.LaunchCheck) string {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Launch review [%s] — %s\n\n", review.Status, review.ID))
+	sb.WriteString(fmt.Sprintf("  Audience: %s\n  Release risk: %s\n  Benefit: %s\n  Discovery: %s\n  Onboarding/help: %s\n  Follow-up: %s\n", review.Audience, review.Risk, review.Benefit, review.Discovery, review.Onboarding, review.FollowUpAt.UTC().Format("2006-01-02")))
+	if review.Positioning != "" {
+		sb.WriteString(fmt.Sprintf("  Positioning: %s\n  Release notes: %s\n  Support guidance: %s\n", review.Positioning, review.ReleaseNotes, review.SupportGuidance))
+	} else {
+		sb.WriteString("  Communication draft: incomplete\n")
+	}
+	if review.Summary.Valid {
+		sb.WriteString("  Status summary: " + review.Summary.String + "\n")
+	}
+	if len(checks) == 0 {
+		sb.WriteString("\n  Readiness checks: none yet\n")
+		return sb.String()
+	}
+	done, blocked := 0, 0
+	sb.WriteString("\n  Readiness checks:\n")
+	for _, check := range checks {
+		if check.Status == "done" || check.Status == "na" {
+			done++
+		}
+		if check.Status == "blocked" {
+			blocked++
+		}
+		sb.WriteString(fmt.Sprintf("    • %s [%s] %s — owner: %s", check.ID, check.Status, check.Category+": "+check.Item, check.Owner))
+		if check.Evidence.Valid {
+			sb.WriteString("; evidence: " + check.Evidence.String)
+		}
+		sb.WriteByte('\n')
+	}
+	sb.WriteString(fmt.Sprintf("  Readiness summary: %d/%d complete", done, len(checks)))
+	if blocked > 0 {
+		sb.WriteString(fmt.Sprintf("; %d blocked", blocked))
+	}
+	sb.WriteByte('\n')
+	return sb.String()
 }
 
 func formatOutcome(measure *db.OutcomeMeasure, observations []db.OutcomeObservation) string {
@@ -2505,6 +2810,10 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
   /outcome <plan|observe|review|show>
                                   Define and review feature outcomes
   /next <set|show|clear>          Save the next consequential action
+  /roadmap <context|add|move|remove|show>
+                                  Set product direction and priorities
+  /launch <create|draft|check|update|status|show>
+                                  Review launch readiness and adoption
   /provider [<name>]              Switch AI provider
   /model [list|<name>]            Show, list, or switch models
   /session <start|list|recap|checkpoint|resume|delete|history|reset>

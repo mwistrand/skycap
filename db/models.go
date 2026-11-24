@@ -234,3 +234,66 @@ type NextAction struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
+
+// Roadmap is the product strategy context used to order initiatives.
+type Roadmap struct {
+	ID               string
+	ProductID        string
+	Vision           string
+	TargetSegment    string
+	CustomerOutcomes string
+	BusinessOutcomes string
+	StrategicBets    string
+	Constraints      string
+	Tradeoffs        string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+// RoadmapItem is one developer-estimated initiative in the product roadmap.
+type RoadmapItem struct {
+	ID           string
+	ProductID    string
+	Stage        string
+	Initiative   string
+	Outcome      string
+	Rationale    string
+	Uncertainty  string
+	Dependencies string
+	Effort       string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// LaunchReview records readiness, adoption, and communication planning for a feature.
+type LaunchReview struct {
+	ID              string
+	ProductID       string
+	FeatureID       string
+	Audience        string
+	Risk            string
+	Benefit         string
+	Discovery       string
+	Onboarding      string
+	Positioning     string
+	ReleaseNotes    string
+	SupportGuidance string
+	FollowUpAt      time.Time
+	Status          string
+	Summary         sql.NullString
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// LaunchCheck is a manually maintained launch-readiness item.
+type LaunchCheck struct {
+	ID        string
+	ReviewID  string
+	Category  string
+	Item      string
+	Owner     string
+	Evidence  sql.NullString
+	Status    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}

@@ -140,4 +140,33 @@ type Store interface {
 	GetNextAction(ctx context.Context, featureID string) (*NextAction, error)
 	// ClearNextAction removes the saved action for a feature.
 	ClearNextAction(ctx context.Context, featureID string) error
+
+	// GetRoadmap returns the product strategy context, or nil if none exists.
+	GetRoadmap(ctx context.Context, productID string) (*Roadmap, error)
+	// SetRoadmapContext replaces the product strategy context.
+	SetRoadmapContext(ctx context.Context, productID, vision, targetSegment, customerOutcomes, businessOutcomes, strategicBets, constraints, tradeoffs string) (*Roadmap, error)
+	// AddRoadmapItem adds a developer-estimated initiative to the roadmap.
+	AddRoadmapItem(ctx context.Context, productID, stage, initiative, outcome, rationale, uncertainty, dependencies, effort string) (*RoadmapItem, error)
+	// ListRoadmapItems returns roadmap initiatives in stage/order sequence.
+	ListRoadmapItems(ctx context.Context, productID string) ([]RoadmapItem, error)
+	// UpdateRoadmapItemStage moves an initiative between Now, Next, and Later.
+	UpdateRoadmapItemStage(ctx context.Context, productID, itemID, stage string) error
+	// DeleteRoadmapItem removes an initiative from the roadmap.
+	DeleteRoadmapItem(ctx context.Context, productID, itemID string) error
+
+	// CreateLaunchReview starts a feature launch review.
+	CreateLaunchReview(ctx context.Context, productID, featureID, audience, risk, benefit, discovery, onboarding string, followUpAt time.Time) (*LaunchReview, error)
+	// GetLatestLaunchReview returns the current launch review for a feature.
+	GetLatestLaunchReview(ctx context.Context, featureID string) (*LaunchReview, error)
+	// UpdateLaunchDraft saves verified launch communication text.
+	UpdateLaunchDraft(ctx context.Context, reviewID, positioning, releaseNotes, supportGuidance string) error
+	// AddLaunchCheck adds a readiness item to a launch review.
+	AddLaunchCheck(ctx context.Context, reviewID, category, item, owner, evidence string) (*LaunchCheck, error)
+	// ListLaunchChecks returns readiness items in creation order.
+	ListLaunchChecks(ctx context.Context, reviewID string) ([]LaunchCheck, error)
+	// UpdateLaunchCheck updates a readiness result. A nil evidence pointer preserves existing evidence;
+	// a non-nil empty pointer clears it.
+	UpdateLaunchCheck(ctx context.Context, reviewID, checkID, status string, evidence *string) error
+	// SetLaunchStatus records the manual launch review decision.
+	SetLaunchStatus(ctx context.Context, reviewID, status, summary string) error
 }

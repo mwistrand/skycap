@@ -72,6 +72,10 @@ var migrations = []Migration{
 		Version: 9,
 		Up:      applyOutcomeAndNextActionSchema,
 	},
+	{
+		Version: 10,
+		Up:      applyRoadmapAndLaunchSchema,
+	},
 }
 
 // init enforces the invariant Migrate relies on: migrations are in
@@ -526,6 +530,75 @@ func applyOutcomeAndNextActionSchema(tx *sql.Tx) error {
 	for _, stmt := range statements {
 		if _, err := tx.Exec(stmt); err != nil {
 			return fmt.Errorf("create outcome schema: %w\nstatement: %s", err, stmt)
+		}
+	}
+	return nil
+}
+
+func applyRoadmapAndLaunchSchema(tx *sql.Tx) error {
+	statements := []string{
+		`CREATE TABLE roadmap_context (
+			id                TEXT PRIMARY KEY,
+			product_id        TEXT NOT NULL UNIQUE REFERENCES products(id) ON DELETE CASCADE,
+			vision            TEXT NOT NULL,
+			target_segment    TEXT NOT NULL,
+			customer_outcomes TEXT NOT NULL,
+			business_outcomes TEXT NOT NULL,
+			strategic_bets    TEXT NOT NULL,
+			constraints       TEXT NOT NULL,
+			tradeoffs         TEXT NOT NULL,
+			created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE roadmap_items (
+			id            TEXT PRIMARY KEY,
+			product_id    TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+			stage         TEXT NOT NULL CHECK (stage IN ('now', 'next', 'later')),
+			initiative    TEXT NOT NULL,
+			outcome       TEXT NOT NULL,
+			rationale     TEXT NOT NULL,
+			uncertainty   TEXT NOT NULL,
+			dependencies  TEXT NOT NULL,
+			effort        TEXT NOT NULL,
+			created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE launch_reviews (
+			id               TEXT PRIMARY KEY,
+			product_id       TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+			feature_id       TEXT NOT NULL REFERENCES features(id) ON DELETE CASCADE,
+			audience         TEXT NOT NULL,
+			risk             TEXT NOT NULL,
+			benefit          TEXT NOT NULL,
+			discovery        TEXT NOT NULL,
+			onboarding       TEXT NOT NULL,
+			positioning      TEXT NOT NULL DEFAULT '',
+			release_notes    TEXT NOT NULL DEFAULT '',
+			support_guidance TEXT NOT NULL DEFAULT '',
+			follow_up_at     DATETIME NOT NULL,
+			status           TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'ready', 'launched', 'reviewed')),
+			summary          TEXT,
+			created_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at       DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE launch_checks (
+			id         TEXT PRIMARY KEY,
+			review_id  TEXT NOT NULL REFERENCES launch_reviews(id) ON DELETE CASCADE,
+			category   TEXT NOT NULL,
+			item       TEXT NOT NULL,
+			owner      TEXT NOT NULL,
+			evidence   TEXT,
+			status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'blocked', 'na')),
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX idx_roadmap_items_product_id ON roadmap_items(product_id, stage, created_at)`,
+		`CREATE INDEX idx_launch_reviews_feature_id ON launch_reviews(feature_id, created_at)`,
+		`CREATE INDEX idx_launch_checks_review_id ON launch_checks(review_id, created_at)`,
+	}
+	for _, stmt := range statements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("create roadmap and launch schema: %w\nstatement: %s", err, stmt)
 		}
 	}
 	return nil

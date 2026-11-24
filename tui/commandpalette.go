@@ -364,6 +364,29 @@ func defaultCommandRegistry() []CommandEntry {
 			},
 		},
 		{
+			Name:        "roadmap",
+			Description: "Set product direction and priorities",
+			Subcommands: []CommandEntry{
+				{Name: "context", Description: "Save strategy context"},
+				{Name: "add", Description: "Add an initiative"},
+				{Name: "move", Description: "Reorder an initiative"},
+				{Name: "remove", Description: "Remove an initiative"},
+				{Name: "show", Description: "Show the roadmap"},
+			},
+		},
+		{
+			Name:        "launch",
+			Description: "Review launch readiness and adoption",
+			Subcommands: []CommandEntry{
+				{Name: "create", Description: "Start a launch review"},
+				{Name: "draft", Description: "Save communication drafts"},
+				{Name: "check", Description: "Add a readiness check"},
+				{Name: "update", Description: "Record check evidence"},
+				{Name: "status", Description: "Set review status"},
+				{Name: "show", Description: "Show the launch review"},
+			},
+		},
+		{
 			Name:        "model",
 			Description: "Show, list, or switch models",
 			Subcommands: []CommandEntry{
