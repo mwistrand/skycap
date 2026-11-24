@@ -18,7 +18,7 @@ func newSetupCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "setup",
 		Short: "Initialize global configuration",
-		Long:  "Creates the skycap config file and prompts for your AI provider, API key, and model.",
+		Long:  "Creates the skycap config file and prompts for your AI provider, authentication settings, and model.",
 		RunE:  runSetup,
 	}
 }
@@ -36,7 +36,7 @@ func runSetup(cmd *cobra.Command, args []string) error {
 
 	// Provider selection.
 	currentProvider := cfg.ResolveProvider()
-	fmt.Printf("AI provider (anthropic, openai, gemini, ollama) [%s]: ", currentProvider)
+	fmt.Printf("AI provider (anthropic, codex, gemini, ollama) [%s]: ", currentProvider)
 	line, err := reader.ReadString('\n')
 	if err != nil {
 		return fmt.Errorf("read input: %w", err)
@@ -44,21 +44,22 @@ func runSetup(cmd *cobra.Command, args []string) error {
 	line = strings.TrimSpace(line)
 	if line != "" {
 		switch strings.ToLower(line) {
-		case "anthropic", "openai", "gemini", "ollama":
+		case "anthropic", "codex", "gemini", "ollama":
 			cfg.Defaults.Provider = strings.ToLower(line)
 		default:
-			return fmt.Errorf("unsupported provider %q; use 'anthropic', 'openai', 'gemini', or 'ollama'", line)
+			return fmt.Errorf("unsupported provider %q; use 'anthropic', 'codex', 'gemini', or 'ollama'", line)
 		}
 	}
 
 	provider := cfg.ResolveProvider()
+	if provider == "openai" {
+		return fmt.Errorf("the OpenAI API-key provider was removed; rerun setup and choose codex for ChatGPT sign-in")
+	}
 
 	// API key / connection settings based on provider.
 	switch provider {
-	case "openai":
-		if err := promptAndStoreSecret(reader, "OpenAI", "openai", cfg.ResolveOpenAIAPIKey()); err != nil {
-			return err
-		}
+	case "codex":
+		fmt.Println("In Skycap, use /login to sign in to ChatGPT. Requires the Codex CLI on PATH.")
 	case "gemini":
 		if err := promptAndStoreSecret(reader, "Gemini", "gemini", cfg.ResolveGeminiAPIKey()); err != nil {
 			return err
@@ -91,11 +92,14 @@ func runSetup(cmd *cobra.Command, args []string) error {
 	}
 
 	// Model.
-	defaultModel := cfg.Defaults.Model
+	if provider != currentProvider {
+		cfg.Defaults.Model = ""
+	}
+	defaultModel := cfg.ResolveModelForProvider(provider)
 	if defaultModel == "" {
 		switch provider {
-		case "openai":
-			defaultModel = ai.DefaultOpenAIModel
+		case "codex":
+			// Leave blank to discover models after ChatGPT sign-in.
 		case "gemini":
 			defaultModel = ai.DefaultGeminiModel
 		case "ollama":
@@ -112,7 +116,7 @@ func runSetup(cmd *cobra.Command, args []string) error {
 	line = strings.TrimSpace(line)
 	if line != "" {
 		cfg.Defaults.Model = line
-	} else if cfg.Defaults.Model == "" {
+	} else {
 		cfg.Defaults.Model = defaultModel
 	}
 

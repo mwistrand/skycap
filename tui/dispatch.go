@@ -151,6 +151,8 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 		return a.handleInitCmd(ctx, args)
 	case "model":
 		return a.handleModelCmd(ctx, args)
+	case "login":
+		return a.handleLoginCmd(args)
 	case "provider":
 		return a.handleProviderCmd(ctx, args)
 	case "help":
@@ -2860,7 +2862,7 @@ func (a *App) handleModelCmd(_ context.Context, args []string) *CommandResult {
 	if args[0] == "list" {
 		return &CommandResult{
 			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: "Loading models..."}},
-			Cmd:          fetchModelsCmd(a.aiClient),
+			Cmd:          fetchModelsCmd(a.bgCtx, a.aiClient, a.activeProvider),
 		}
 	}
 
@@ -2890,7 +2892,10 @@ func (a *App) handleProviderCmd(_ context.Context, args []string) *CommandResult
 				marker = "▸ "
 			}
 			status := "available"
-			if p != "ollama" && a.globalCfg.ResolveAPIKeyForProvider(p) == "" {
+			if p == "codex" {
+				status = "ChatGPT sign-in: /login"
+			}
+			if p != "ollama" && p != "codex" && a.globalCfg.ResolveAPIKeyForProvider(p) == "" {
 				status = "no API key"
 			}
 			lines = append(lines, fmt.Sprintf("  %s%-10s  %s", marker, p, status))
@@ -2909,11 +2914,11 @@ func (a *App) handleProviderCmd(_ context.Context, args []string) *CommandResult
 		}
 	}
 	if !valid {
-		return &CommandResult{Err: fmt.Errorf("unknown provider %q — supported: anthropic, openai, gemini, ollama", name)}
+		return &CommandResult{Err: fmt.Errorf("unknown provider %q — supported: anthropic, codex, gemini, ollama", name)}
 	}
 
-	// Check API key (Ollama doesn't need one).
-	if name != "ollama" && a.globalCfg.ResolveAPIKeyForProvider(name) == "" {
+	// Codex manages sign-in; Ollama needs no API key.
+	if name != "ollama" && name != "codex" && a.globalCfg.ResolveAPIKeyForProvider(name) == "" {
 		return &CommandResult{Err: fmt.Errorf("no API key configured for %s. Add it to config.toml or set the SKYCAP_%s_API_KEY environment variable",
 			name, strings.ToUpper(name))}
 	}
@@ -2924,6 +2929,7 @@ func (a *App) handleProviderCmd(_ context.Context, args []string) *CommandResult
 		return &CommandResult{Err: fmt.Errorf("failed to create %s client — check your configuration", name)}
 	}
 
+	a.cancelLogin()
 	a.aiClient = client
 	a.activeProvider = name
 
@@ -2940,7 +2946,7 @@ func (a *App) handleProviderCmd(_ context.Context, args []string) *CommandResult
 	a.contextBar.SetModel("")
 	return &CommandResult{
 		ChatMessages: []ChatMessage{{Role: RoleSystem, Content: fmt.Sprintf("Switched to provider: %s. Loading models...", name)}},
-		Cmd:          fetchModelsCmd(client),
+		Cmd:          fetchModelsCmd(a.bgCtx, client, name),
 	}
 }
 
@@ -2964,6 +2970,7 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
   /artifact <register|show|source|review|update|resolve>
                                   Track document authority and changes
   /provider [<name>]              Switch AI provider
+  /login [open|device|cancel]     Sign in to ChatGPT for Codex
   /model [list|<name>]            Show, list, or switch models
   /session <start|list|recap|checkpoint|resume|delete|history|reset>
   /reset [product] [feature]      Delete data (requires confirm)
@@ -3063,6 +3070,9 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 	}
 
 	if result.Err != nil {
+		if a.loginCancel != nil {
+			a.loginBrowserErr = result.Err.Error()
+		}
 		a.chatView.AddMessage(ChatMessage{
 			Role:    RoleSystem,
 			Content: "✗ " + result.Err.Error(),

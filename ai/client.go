@@ -49,7 +49,7 @@ func NewClient(apiKey, model string) *Client {
 
 // Message represents a single conversation turn.
 type Message struct {
-	Role    string `json:"role"`    // "user" | "assistant"
+	Role    string `json:"role"` // "user" | "assistant"
 	Content string `json:"content"`
 }
 
@@ -72,13 +72,14 @@ type CompletionRequest struct {
 
 // StreamChunk represents a parsed SSE event from the streaming API.
 type StreamChunk struct {
-	Type         string // "content_block_delta" | "tool_use" | "message_stop" | "usage" | "error"
-	Delta        string // text for content_block_delta
-	ToolName     string // tool name for tool_use
-	ToolInput    string // JSON input for tool_use
-	OutputTokens int    // from message_delta usage
-	Error        string // human-readable error message
-	ErrorType    string // machine-readable error type (e.g. "overloaded_error"), used for retry classification
+	Type         string       // "content_block_delta" | "tool_use" | "message_stop" | "usage" | "error"
+	Delta        string       // text for content_block_delta
+	ToolName     string       // tool name for tool_use
+	ToolInput    string       // JSON input for tool_use
+	ToolResult   chan<- error // optional acknowledgement after the tool is persisted
+	OutputTokens int          // from message_delta usage
+	Error        string       // human-readable error message
+	ErrorType    string       // machine-readable error type (e.g. "overloaded_error"), used for retry classification
 }
 
 // Complete sends a non-streaming request and returns the full response text.

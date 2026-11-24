@@ -406,11 +406,15 @@ func defaultCommandRegistry() []CommandEntry {
 			},
 		},
 		{
+			Name:        "login",
+			Description: "ChatGPT sign-in (/login open · device · cancel)",
+		},
+		{
 			Name:        "provider",
 			Description: "Switch AI provider",
 			Subcommands: []CommandEntry{
 				{Name: "anthropic", Description: "Switch to Anthropic (Claude)"},
-				{Name: "openai", Description: "Switch to OpenAI (GPT)"},
+				{Name: "codex", Description: "Switch to Codex (ChatGPT subscription)"},
 				{Name: "gemini", Description: "Switch to Google Gemini"},
 				{Name: "ollama", Description: "Switch to Ollama (local)"},
 			},

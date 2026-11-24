@@ -79,6 +79,7 @@ skycap version
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
 | `/provider [<name>]` | Show or switch AI provider |
+| `/login [open|device|cancel]` | Sign in to ChatGPT, open the browser, or cancel sign-in |
 | `/model [list\|<name>]` | Show, list, or switch models |
 | `/generate <type> [topic]` | Generate an artifact (see below) |
 | `/export <jira\|markdown> [path]` | Export artifacts |
@@ -102,7 +103,7 @@ Define one feature outcome with `/outcome plan`, including its user segment, bas
 
 ### AI-guided intake
 
-Free-form text in the TUI is sent to the configured AI provider (Anthropic, OpenAI, Gemini, or Ollama) for an AI-guided intake conversation. The AI asks structured questions to fill in these fields for each product:
+Free-form text in the TUI is sent to the configured AI provider (Anthropic, Codex, Gemini, or Ollama) for an AI-guided intake conversation. The AI asks structured questions to fill in these fields for each product:
 
 - **Problem statement** - what problem does this solve
 - **Target user** - who exactly is the user
@@ -156,7 +157,7 @@ Run `skycap setup` to create the config interactively, or edit the file directly
 
 ```toml
 [defaults]
-provider = "anthropic"            # "anthropic", "openai", "gemini", or "ollama"
+provider = "anthropic"            # "anthropic", "codex", "gemini", or "ollama"
 model = "claude-opus-4-6"         # default model for the chosen provider
 output_dir = "~/Documents/skycap" # default output directory
 
@@ -167,9 +168,8 @@ backend = "sqlcipher"             # "sqlcipher" (default, encrypted) or "sqlite"
 api_key = "sk-ant-..."
 # model = "claude-opus-4-6"          # optional per-provider default model
 
-[openai]
-api_key = "sk-..."
-# model = "gpt-4o"
+[codex]
+# model = "your-model-id"         # optional; choose from /model list after sign-in
 
 [gemini]
 api_key = "your-gemini-api-key"
@@ -187,7 +187,7 @@ api_token = "your-jira-api-token"
 
 #### API key storage
 
-Provider API keys (Anthropic, OpenAI, Gemini) and the Jira API token are
+Provider API keys (Anthropic, Gemini) and the Jira API token are
 stored in your OS keychain rather than in `config.toml`, under the service
 name `skycap-api`. On startup any plaintext keys still present in
 `config.toml` are migrated to the keychain and the plaintext fields are
@@ -207,9 +207,8 @@ config file values:
 
 | Variable | Description |
 |----------|-------------|
-| `SKYCAP_PROVIDER` | AI provider (`anthropic`, `openai`, `gemini`, or `ollama`) |
+| `SKYCAP_PROVIDER` | AI provider (`anthropic`, `codex`, `gemini`, or `ollama`) |
 | `SKYCAP_ANTHROPIC_API_KEY` | Anthropic API key |
-| `SKYCAP_OPENAI_API_KEY` | OpenAI API key |
 | `SKYCAP_GEMINI_API_KEY` | Gemini API key |
 | `SKYCAP_OLLAMA_BASE_URL` | Ollama server URL (default: `http://localhost:11434`) |
 | `SKYCAP_STORAGE_BACKEND` | Storage backend (`sqlcipher` or `sqlite`) |
@@ -222,6 +221,27 @@ by default. In the interactive TUI the log is written append-only to
 `~/.local/share/skycap`) so it doesn't corrupt the screen; for non-interactive
 commands (`skycap setup`, `skycap reset`, `skycap init`) it goes to stderr.
 The file is not rotated, so delete it when you're done debugging.
+
+### ChatGPT subscription via Codex
+
+Install the [Codex CLI](https://learn.chatgpt.com/docs/cli) and ensure `codex` is on PATH. In Skycap:
+
+```text
+/provider codex
+/login
+```
+
+When the sign-in panel is ready, run `/login open` to open your default browser and complete ChatGPT sign-in. Skycap waits for the browser callback, then opens the model picker with the models available to your account.
+
+If the browser callback reports `state mismatch` or `invalid_request`, run `/login device`, then `/login open`, and enter the one-time code shown in Skycap. Device sign-in avoids the localhost callback; your account or workspace may require enabling device-code authentication in ChatGPT security settings.
+
+Use `/login cancel` to stop a pending login and `/model list` to reopen the picker. Run `skycap setup` and choose `codex` to save it as your default; leave the model blank to choose after login.
+
+Codex manages and refreshes credentials in Skycap's data directory (`~/.local/share/skycap/codex`, or `$XDG_DATA_HOME/skycap/codex`). This login is separate from your normal Codex CLI login. Skycap does not store a ChatGPT password or use an OpenAI API key. Subscription usage limits apply. The browser callback requires access to the machine running Skycap; remote terminals may need port forwarding.
+
+The OpenAI API-key provider has been replaced by `codex`. Existing `provider = "openai"` configurations must be changed with `skycap setup`; old OpenAI model IDs are not migrated. Old OpenAI keychain entries are left untouched and can be deleted manually.
+
+Skycap starts an ephemeral Codex thread per request and sends its saved conversation history. Codex uses a dedicated configuration directory with environment access disabled and a read-only sandbox. Its app-server protocol, including dynamic intake tools, is experimental; use a recent CLI (tested with 0.171.0). Codex controls output limits; Skycap's API-provider `MaxTokens` setting does not apply.
 
 ### Project config: `.skycaprc`
 

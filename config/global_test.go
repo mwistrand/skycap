@@ -115,10 +115,10 @@ func TestResolveProviderDefault(t *testing.T) {
 func TestResolveProviderFromConfig(t *testing.T) {
 	dir := t.TempDir()
 	cfg, _ := loadGlobalFrom(dir)
-	cfg.Defaults.Provider = "openai"
+	cfg.Defaults.Provider = "codex"
 
-	if got := cfg.ResolveProvider(); got != "openai" {
-		t.Errorf("ResolveProvider = %q, want openai", got)
+	if got := cfg.ResolveProvider(); got != "codex" {
+		t.Errorf("ResolveProvider = %q, want codex", got)
 	}
 }
 
@@ -127,48 +127,29 @@ func TestResolveProviderEnvVar(t *testing.T) {
 	cfg, _ := loadGlobalFrom(dir)
 	cfg.Defaults.Provider = "anthropic"
 
-	t.Setenv("SKYCAP_PROVIDER", "openai")
-	if got := cfg.ResolveProvider(); got != "openai" {
-		t.Errorf("ResolveProvider = %q, want openai (env var should take precedence)", got)
+	t.Setenv("SKYCAP_PROVIDER", "codex")
+	if got := cfg.ResolveProvider(); got != "codex" {
+		t.Errorf("ResolveProvider = %q, want codex (env var should take precedence)", got)
 	}
 }
 
-func TestResolveOpenAIAPIKey(t *testing.T) {
+func TestCodexConfigRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	cfg, _ := loadGlobalFrom(dir)
-	cfg.OpenAI.APIKey = "sk-from-file"
-
-	if got := cfg.ResolveOpenAIAPIKey(); got != "sk-from-file" {
-		t.Errorf("ResolveOpenAIAPIKey = %q, want sk-from-file", got)
-	}
-
-	t.Setenv("SKYCAP_OPENAI_API_KEY", "sk-from-env")
-	if got := cfg.ResolveOpenAIAPIKey(); got != "sk-from-env" {
-		t.Errorf("ResolveOpenAIAPIKey = %q, want sk-from-env", got)
-	}
-}
-
-func TestOpenAIConfigRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	cfg, _ := loadGlobalFrom(dir)
-	cfg.Defaults.Provider = "openai"
-	cfg.Defaults.Model = "gpt-4o"
-	cfg.OpenAI.APIKey = "sk-test-openai"
-
+	cfg.Defaults.Provider = "codex"
+	cfg.Codex.Model = "codex-test"
 	if err := cfg.Save(); err != nil {
-		t.Fatalf("Save: %v", err)
+		t.Fatal(err)
 	}
-
 	loaded, err := loadGlobalFrom(dir)
 	if err != nil {
-		t.Fatalf("loadGlobalFrom: %v", err)
+		t.Fatal(err)
 	}
-
-	if loaded.Defaults.Provider != "openai" {
-		t.Errorf("Provider = %q, want openai", loaded.Defaults.Provider)
+	if loaded.ResolveProvider() != "codex" || loaded.Codex.Model != "codex-test" {
+		t.Fatalf("unexpected config: %+v", loaded)
 	}
-	if loaded.OpenAI.APIKey != "sk-test-openai" {
-		t.Errorf("OpenAI.APIKey = %q, want sk-test-openai", loaded.OpenAI.APIKey)
+	if got := loaded.ResolveAPIKeyForProvider("codex"); got != "" {
+		t.Fatalf("Codex must not use an API key: %q", got)
 	}
 }
 
@@ -276,7 +257,7 @@ func TestSupportedProviders(t *testing.T) {
 	if len(providers) != 4 {
 		t.Fatalf("expected 4 providers, got %d", len(providers))
 	}
-	expected := map[string]bool{"anthropic": true, "openai": true, "gemini": true, "ollama": true}
+	expected := map[string]bool{"anthropic": true, "codex": true, "gemini": true, "ollama": true}
 	for _, p := range providers {
 		if !expected[p] {
 			t.Errorf("unexpected provider: %q", p)
@@ -288,7 +269,6 @@ func TestResolveAPIKeyForProvider(t *testing.T) {
 	dir := t.TempDir()
 	cfg, _ := loadGlobalFrom(dir)
 	cfg.Anthropic.APIKey = "ant-key"
-	cfg.OpenAI.APIKey = "oai-key"
 	cfg.Gemini.APIKey = "gem-key"
 
 	tests := []struct {
@@ -296,7 +276,7 @@ func TestResolveAPIKeyForProvider(t *testing.T) {
 		want     string
 	}{
 		{"anthropic", "ant-key"},
-		{"openai", "oai-key"},
+		{"codex", ""},
 		{"gemini", "gem-key"},
 		{"ollama", ""},
 		{"unknown", ""},
@@ -315,14 +295,14 @@ func TestResolveModelForProvider(t *testing.T) {
 	cfg.Defaults.Provider = "anthropic"
 	cfg.Defaults.Model = "claude-sonnet-4-6"
 	cfg.Anthropic.Model = "claude-opus-4-6"
-	cfg.OpenAI.Model = "gpt-4o"
+	cfg.Codex.Model = "codex-test"
 
 	// Per-provider model takes precedence.
 	if got := cfg.ResolveModelForProvider("anthropic"); got != "claude-opus-4-6" {
 		t.Errorf("anthropic model = %q, want claude-opus-4-6", got)
 	}
-	if got := cfg.ResolveModelForProvider("openai"); got != "gpt-4o" {
-		t.Errorf("openai model = %q, want gpt-4o", got)
+	if got := cfg.ResolveModelForProvider("codex"); got != "codex-test" {
+		t.Errorf("codex model = %q, want codex-test", got)
 	}
 
 	// Gemini has no per-provider model and is not the default provider.
@@ -339,12 +319,12 @@ func TestResolveModelForProvider(t *testing.T) {
 func TestResolveModelForProviderFallsBackToDefault(t *testing.T) {
 	dir := t.TempDir()
 	cfg, _ := loadGlobalFrom(dir)
-	cfg.Defaults.Provider = "openai"
-	cfg.Defaults.Model = "gpt-4o-mini"
+	cfg.Defaults.Provider = "codex"
+	cfg.Defaults.Model = "codex-small"
 
-	// OpenAI is the default provider with no per-provider model; should fall back.
-	if got := cfg.ResolveModelForProvider("openai"); got != "gpt-4o-mini" {
-		t.Errorf("openai model = %q, want gpt-4o-mini (fallback to defaults.model)", got)
+	// Codex is the default provider with no per-provider model; should fall back.
+	if got := cfg.ResolveModelForProvider("codex"); got != "codex-small" {
+		t.Errorf("codex model = %q, want codex-small (fallback to defaults.model)", got)
 	}
 
 	// Anthropic is NOT the default provider; should not fall back.
@@ -367,7 +347,7 @@ func TestPerProviderModelRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	cfg, _ := loadGlobalFrom(dir)
 	cfg.Anthropic.Model = "claude-opus-4-6"
-	cfg.OpenAI.Model = "gpt-4o"
+	cfg.Codex.Model = "codex-test"
 	cfg.Gemini.Model = "gemini-2.5-pro"
 	cfg.Ollama.Model = "llama3.2"
 
@@ -383,8 +363,8 @@ func TestPerProviderModelRoundTrip(t *testing.T) {
 	if loaded.Anthropic.Model != "claude-opus-4-6" {
 		t.Errorf("Anthropic.Model = %q", loaded.Anthropic.Model)
 	}
-	if loaded.OpenAI.Model != "gpt-4o" {
-		t.Errorf("OpenAI.Model = %q", loaded.OpenAI.Model)
+	if loaded.Codex.Model != "codex-test" {
+		t.Errorf("Codex.Model = %q", loaded.Codex.Model)
 	}
 	if loaded.Gemini.Model != "gemini-2.5-pro" {
 		t.Errorf("Gemini.Model = %q", loaded.Gemini.Model)

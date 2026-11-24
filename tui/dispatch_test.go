@@ -28,7 +28,7 @@ func (stubProvider) Stream(context.Context, ai.CompletionRequest) (<-chan ai.Str
 func (stubProvider) StreamWithRetry(ctx context.Context, req ai.CompletionRequest) (<-chan ai.StreamChunk, error) {
 	return stubProvider{}.Stream(ctx, req)
 }
-func (stubProvider) Validate(context.Context) error                  { return nil }
+func (stubProvider) Validate(context.Context) error                     { return nil }
 func (stubProvider) ListModels(context.Context) ([]ai.ModelInfo, error) { return nil, nil }
 
 func ctx() context.Context { return context.Background() }
@@ -622,7 +622,6 @@ func TestFeatureNew(t *testing.T) {
 	}
 }
 
-
 func TestProductNewRequiresName(t *testing.T) {
 	app := newTestApp(t)
 	result, _ := app.tryDispatchCommand("/product new")
@@ -828,8 +827,8 @@ func TestProviderNoArgs(t *testing.T) {
 	if !strings.Contains(msg, "anthropic") {
 		t.Errorf("expected anthropic in output: %q", msg)
 	}
-	if !strings.Contains(msg, "openai") {
-		t.Errorf("expected openai in output: %q", msg)
+	if !strings.Contains(msg, "codex") {
+		t.Errorf("expected codex in output: %q", msg)
 	}
 }
 
@@ -847,12 +846,12 @@ func TestProviderUnknown(t *testing.T) {
 }
 
 func TestProviderNoAPIKey(t *testing.T) {
-	t.Setenv("SKYCAP_OPENAI_API_KEY", "")
+	t.Setenv("SKYCAP_GEMINI_API_KEY", "")
 
 	app := newTestApp(t)
 	app.globalCfg = &config.GlobalConfig{}
 
-	result, _ := app.tryDispatchCommand("/provider openai")
+	result, _ := app.tryDispatchCommand("/provider gemini")
 	if result.Err == nil {
 		t.Fatal("expected error for missing API key")
 	}
@@ -862,38 +861,38 @@ func TestProviderNoAPIKey(t *testing.T) {
 }
 
 func TestProviderSwitchWithDefaultModel(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	app := newTestApp(t)
 	app.globalCfg = &config.GlobalConfig{}
-	app.globalCfg.OpenAI.APIKey = "sk-test"
-	app.globalCfg.OpenAI.Model = "gpt-4o"
+	app.globalCfg.Codex.Model = "codex-test-model"
 
-	result, _ := app.tryDispatchCommand("/provider openai")
+	result, _ := app.tryDispatchCommand("/provider codex")
 	if result.Err != nil {
 		t.Fatalf("unexpected error: %v", result.Err)
 	}
-	if app.activeProvider != "openai" {
-		t.Errorf("activeProvider = %q, want openai", app.activeProvider)
+	if app.activeProvider != "codex" {
+		t.Errorf("activeProvider = %q, want codex", app.activeProvider)
 	}
-	if app.activeModel != "gpt-4o" {
-		t.Errorf("activeModel = %q, want gpt-4o", app.activeModel)
+	if app.activeModel != "codex-test-model" {
+		t.Errorf("activeModel = %q, want codex-test-model", app.activeModel)
 	}
-	if !strings.Contains(result.ChatMessages[0].Content, "gpt-4o") {
+	if !strings.Contains(result.ChatMessages[0].Content, "codex-test-model") {
 		t.Errorf("expected model in message: %q", result.ChatMessages[0].Content)
 	}
 }
 
 func TestProviderSwitchWithoutDefaultModel(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	app := newTestApp(t)
 	app.globalCfg = &config.GlobalConfig{}
-	app.globalCfg.OpenAI.APIKey = "sk-test"
-	// No default model for OpenAI.
+	// No default model for Codex.
 
-	result, _ := app.tryDispatchCommand("/provider openai")
+	result, _ := app.tryDispatchCommand("/provider codex")
 	if result.Err != nil {
 		t.Fatalf("unexpected error: %v", result.Err)
 	}
-	if app.activeProvider != "openai" {
-		t.Errorf("activeProvider = %q, want openai", app.activeProvider)
+	if app.activeProvider != "codex" {
+		t.Errorf("activeProvider = %q, want codex", app.activeProvider)
 	}
 	if app.activeModel != "" {
 		t.Errorf("activeModel = %q, want empty (should trigger model picker)", app.activeModel)
@@ -924,7 +923,7 @@ func TestProviderNoConfig(t *testing.T) {
 	app := newTestApp(t)
 	app.globalCfg = nil
 
-	result, _ := app.tryDispatchCommand("/provider openai")
+	result, _ := app.tryDispatchCommand("/provider codex")
 	if result.Err == nil {
 		t.Fatal("expected error when no global config")
 	}

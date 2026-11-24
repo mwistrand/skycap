@@ -16,8 +16,9 @@ type StreamTokenMsg struct {
 
 // ToolUseMsg is emitted when the AI calls a tool during streaming.
 type ToolUseMsg struct {
-	ToolName  string
-	ToolInput string
+	ToolName   string
+	ToolInput  string
+	ToolResult chan<- error
 }
 
 // errStreamEndedEarly is returned when the chunk channel closes before
@@ -36,7 +37,7 @@ func waitForStreamChunk(ch <-chan ai.StreamChunk) tea.Cmd {
 		case "content_block_delta":
 			return StreamTokenMsg{Token: chunk.Delta}
 		case "tool_use":
-			return ToolUseMsg{ToolName: chunk.ToolName, ToolInput: chunk.ToolInput}
+			return ToolUseMsg{ToolName: chunk.ToolName, ToolInput: chunk.ToolInput, ToolResult: chunk.ToolResult}
 		case "usage":
 			// Track token usage silently.
 			return StreamTokenMsg{}

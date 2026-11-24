@@ -92,10 +92,14 @@ func TestWaitForStreamChunkText(t *testing.T) {
 
 func TestWaitForStreamChunkToolUse(t *testing.T) {
 	ch := make(chan ai.StreamChunk, 1)
-	ch <- ai.StreamChunk{Type: "tool_use", ToolName: "update_intake", ToolInput: `{"key":"val"}`}
+	ack := make(chan error, 1)
+	ch <- ai.StreamChunk{Type: "tool_use", ToolName: "update_intake", ToolInput: `{"key":"val"}`, ToolResult: ack}
 
 	cmd := waitForStreamChunk(ch)
 	msg := cmd().(ToolUseMsg)
+	if msg.ToolResult != ack {
+		t.Fatal("tool acknowledgement channel lost")
+	}
 	if msg.ToolName != "update_intake" {
 		t.Errorf("ToolName = %q, want %q", msg.ToolName, "update_intake")
 	}

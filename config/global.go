@@ -12,7 +12,7 @@ import (
 // GlobalConfig represents the global skycap configuration file.
 type GlobalConfig struct {
 	Anthropic    AnthropicConfig    `toml:"anthropic"`
-	OpenAI       OpenAIConfig       `toml:"openai"`
+	Codex        CodexConfig        `toml:"codex"`
 	Gemini       GeminiConfig       `toml:"gemini"`
 	Ollama       OllamaConfig       `toml:"ollama"`
 	Defaults     DefaultsConfig     `toml:"defaults"`
@@ -39,11 +39,9 @@ type AnthropicConfig struct {
 	Model  string `toml:"model,omitempty"`
 }
 
-// OpenAIConfig holds OpenAI API credentials. See AnthropicConfig for the
-// keychain migration policy on APIKey.
-type OpenAIConfig struct {
-	APIKey string `toml:"api_key,omitempty"`
-	Model  string `toml:"model,omitempty"`
+// CodexConfig holds the optional Codex model; Codex manages its own credentials.
+type CodexConfig struct {
+	Model string `toml:"model,omitempty"`
 }
 
 // DefaultsConfig holds default preferences for new projects.
@@ -181,7 +179,7 @@ func (c *GlobalConfig) Save() error {
 	return nil
 }
 
-// ResolveProvider returns the configured AI provider ("anthropic", "openai", "gemini", or "ollama").
+// ResolveProvider returns the configured AI provider ("anthropic", "codex", "gemini", or "ollama").
 // Defaults to "anthropic" if not set.
 func (c *GlobalConfig) ResolveProvider() string {
 	if p := os.Getenv("SKYCAP_PROVIDER"); p != "" {
@@ -205,17 +203,6 @@ func (c *GlobalConfig) ResolveAPIKey() string {
 		return key
 	}
 	return c.Anthropic.APIKey
-}
-
-// ResolveOpenAIAPIKey returns the OpenAI API key (env → keychain → toml).
-func (c *GlobalConfig) ResolveOpenAIAPIKey() string {
-	if key := os.Getenv("SKYCAP_OPENAI_API_KEY"); key != "" {
-		return key
-	}
-	if key, _ := ReadSecret("openai"); key != "" {
-		return key
-	}
-	return c.OpenAI.APIKey
 }
 
 // ResolveGeminiAPIKey returns the Gemini API key (env → keychain → toml).
@@ -259,7 +246,6 @@ func (c *GlobalConfig) MigrateSecrets() ([]string, error) {
 	}
 	entries := []entry{
 		{"anthropic", c.Anthropic.APIKey, func() { c.Anthropic.APIKey = "" }},
-		{"openai", c.OpenAI.APIKey, func() { c.OpenAI.APIKey = "" }},
 		{"gemini", c.Gemini.APIKey, func() { c.Gemini.APIKey = "" }},
 		{"jira", c.Integrations.Jira.APIToken, func() { c.Integrations.Jira.APIToken = "" }},
 	}
@@ -300,7 +286,7 @@ func (c *GlobalConfig) MigrateSecrets() ([]string, error) {
 
 // SupportedProviders returns the list of all supported provider names.
 func SupportedProviders() []string {
-	return []string{"anthropic", "openai", "gemini", "ollama"}
+	return []string{"anthropic", "codex", "gemini", "ollama"}
 }
 
 // ResolveAPIKeyForProvider returns the API key for the given provider,
@@ -309,8 +295,8 @@ func (c *GlobalConfig) ResolveAPIKeyForProvider(provider string) string {
 	switch provider {
 	case "anthropic":
 		return c.ResolveAPIKey()
-	case "openai":
-		return c.ResolveOpenAIAPIKey()
+	case "codex":
+		return "" // Codex manages ChatGPT authentication
 	case "gemini":
 		return c.ResolveGeminiAPIKey()
 	case "ollama":
@@ -329,9 +315,9 @@ func (c *GlobalConfig) ResolveModelForProvider(provider string) string {
 		if c.Anthropic.Model != "" {
 			return c.Anthropic.Model
 		}
-	case "openai":
-		if c.OpenAI.Model != "" {
-			return c.OpenAI.Model
+	case "codex":
+		if c.Codex.Model != "" {
+			return c.Codex.Model
 		}
 	case "gemini":
 		if c.Gemini.Model != "" {

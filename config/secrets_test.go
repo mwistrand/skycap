@@ -17,18 +17,18 @@ func TestReadSecret(t *testing.T) {
 	}
 
 	// Missing entry is not an error.
-	got, err := ReadSecret("openai")
+	got, err := ReadSecret("gemini")
 	if err != nil {
-		t.Fatalf("ReadSecret(openai) on empty keychain: %v", err)
+		t.Fatalf("ReadSecret(gemini) on empty keychain: %v", err)
 	}
 	if got != "" {
 		t.Errorf("got %q, want empty string for missing entry", got)
 	}
 
-	if err := WriteSecret("openai", "sk-test"); err != nil {
+	if err := WriteSecret("gemini", "sk-test"); err != nil {
 		t.Fatalf("WriteSecret: %v", err)
 	}
-	got, err = ReadSecret("openai")
+	got, err = ReadSecret("gemini")
 	if err != nil {
 		t.Fatalf("ReadSecret after write: %v", err)
 	}
@@ -94,25 +94,25 @@ func TestMigrateSecretsMovesPlaintextToKeychain(t *testing.T) {
 func TestMigrateSecretsReportsRedundantClear(t *testing.T) {
 	keyring.MockInit()
 
-	if err := WriteSecret("openai", "sk-keychain"); err != nil {
+	if err := WriteSecret("gemini", "sk-keychain"); err != nil {
 		t.Fatalf("WriteSecret: %v", err)
 	}
 	c := &GlobalConfig{}
-	c.OpenAI.APIKey = "sk-stale-plaintext"
+	c.Gemini.APIKey = "sk-stale-plaintext"
 
 	migrated, err := c.MigrateSecrets()
 	if err != nil {
 		t.Fatalf("MigrateSecrets: %v", err)
 	}
-	if len(migrated) != 1 || migrated[0] != "openai" {
-		t.Errorf("migrated = %v, want [openai] so the caller saves the cleared config", migrated)
+	if len(migrated) != 1 || migrated[0] != "gemini" {
+		t.Errorf("migrated = %v, want [gemini] so the caller saves the cleared config", migrated)
 	}
-	if c.OpenAI.APIKey != "" {
+	if c.Gemini.APIKey != "" {
 		t.Error("redundant plaintext copy must be cleared")
 	}
 	// The keychain value is authoritative and must be left untouched.
-	if got, _ := ReadSecret("openai"); got != "sk-keychain" {
-		t.Errorf("keychain openai = %q, want unchanged sk-keychain", got)
+	if got, _ := ReadSecret("gemini"); got != "sk-keychain" {
+		t.Errorf("keychain gemini = %q, want unchanged sk-keychain", got)
 	}
 }
 
@@ -155,7 +155,7 @@ func TestSecretsKeyringWedged_LatchesAfterTimeout(t *testing.T) {
 		return "", nil
 	}
 
-	if _, err := ReadSecret("openai"); err == nil {
+	if _, err := ReadSecret("gemini"); err == nil {
 		t.Fatal("expected timeout error from first ReadSecret, got nil")
 	}
 	if got := callCount.Load(); got != 1 {
@@ -163,7 +163,7 @@ func TestSecretsKeyringWedged_LatchesAfterTimeout(t *testing.T) {
 	}
 
 	start := time.Now()
-	if _, err := ReadSecret("openai"); err == nil {
+	if _, err := ReadSecret("gemini"); err == nil {
 		t.Fatal("expected timeout error from second ReadSecret, got nil")
 	}
 	if elapsed := time.Since(start); elapsed >= secretTimeout {

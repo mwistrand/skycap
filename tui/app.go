@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -30,16 +31,23 @@ type App struct {
 	commandPalette *CommandPalette // slash-command autocomplete
 	modelPicker    *ModelPicker    // non-nil when the model picker overlay is active
 
+	loginCancel     context.CancelFunc
+	loginCtx        context.Context
+	loginID         int
+	loginURL        string
+	loginCode       string
+	loginBrowserErr string
+
 	// AI state.
-	activeProvider        string // current provider (overrides config default)
-	activeModel           string // current model (overrides config default)
-	aiClient              ai.Provider
-	session               *ai.ConversationSession
-	dbSession             *db.Session           // current DB session record
-	streaming             bool                  // true while streaming an AI response
-	streamBuf             *strings.Builder      // accumulates the current AI response
-	streamCh              <-chan ai.StreamChunk // active stream channel
-	streamCancel          context.CancelFunc    // cancels the in-flight stream; nil between streams
+	activeProvider string // current provider (overrides config default)
+	activeModel    string // current model (overrides config default)
+	aiClient       ai.Provider
+	session        *ai.ConversationSession
+	dbSession      *db.Session           // current DB session record
+	streaming      bool                  // true while streaming an AI response
+	streamBuf      *strings.Builder      // accumulates the current AI response
+	streamCh       <-chan ai.StreamChunk // active stream channel
+	streamCancel   context.CancelFunc    // cancels the in-flight stream; nil between streams
 	// streamLogger is slog.Default() pre-scoped with turn_id so that
 	// every log entry produced inside one chat turn is greppable as a
 	// unit. Set by startStream, used everywhere stream lifecycle events
@@ -53,11 +61,11 @@ type App struct {
 	// and the owner (cmd/root.go) cancels it after Program.Run returns
 	// so quit doesn't leave background goroutines stuck on slow
 	// upstream calls.
-	bgCtx context.Context
-	streamToolUsed        bool                  // true if a tool was invoked during the current stream
-	pendingResumeContinue bool                  // true when waiting for y/N after session resume
-	followUpAttempted     bool                  // true after one ephemeral follow-up to prevent loops
-	generation            *GenerationMeta       // non-nil when streaming a generation (not conversation)
+	bgCtx                 context.Context
+	streamToolUsed        bool            // true if a tool was invoked during the current stream
+	pendingResumeContinue bool            // true when waiting for y/N after session resume
+	followUpAttempted     bool            // true after one ephemeral follow-up to prevent loops
+	generation            *GenerationMeta // non-nil when streaming a generation (not conversation)
 
 	evidenceExtraction *EvidenceExtractionMeta
 	pendingEvidence    *EvidenceImport
@@ -127,6 +135,9 @@ func NewApp(
 	var activeModel string
 	if globalCfg != nil {
 		activeProvider = globalCfg.ResolveProvider()
+		if activeProvider == "openai" {
+			chat.AddMessage(ChatMessage{Role: RoleSystem, Content: "The OpenAI API-key provider was removed. Use /provider codex, then /login, or run skycap setup to save a new default."})
+		}
 		aiClient = newAIProvider(globalCfg)
 		activeModel = globalCfg.ResolveModelForProvider(activeProvider)
 		if activeModel != "" {
@@ -200,7 +211,7 @@ func (a *App) streamLog() *slog.Logger {
 // Init returns a command to trigger model selection if no model is configured.
 func (a *App) Init() tea.Cmd {
 	if a.activeModel == "" && a.aiClient != nil {
-		return fetchModelsCmd(a.aiClient)
+		return fetchModelsCmd(a.bgCtx, a.aiClient, a.activeProvider)
 	}
 	return nil
 }
@@ -221,6 +232,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.ready = true
 		return a, tea.ClearScreen
 
+	case codexLoginStartedMsg:
+		return a.handleCodexLoginStarted(msg)
+	case codexLoginCompletedMsg:
+		return a.handleCodexLoginCompleted(msg)
+	case codexLoginBrowserMsg:
+		if msg.ID == a.loginID && msg.Err != nil {
+			a.loginBrowserErr = "Could not open browser: " + msg.Err.Error()
+		}
+		return a, nil
 	case ModelsLoadedMsg:
 		return a.handleModelsLoaded(msg)
 
@@ -251,6 +271,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.modelPicker != nil {
 			if msg.Type == tea.KeyCtrlC {
 				a.endStream()
+				a.cancelLogin()
 				return a, tea.Quit
 			}
 			cmd := a.modelPicker.Update(msg)
@@ -260,6 +281,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.Type {
 		case tea.KeyCtrlC:
 			a.endStream()
+			a.cancelLogin()
 			return a, tea.Quit
 		case tea.KeyEsc:
 			if a.commandPalette.Visible() {
@@ -470,6 +492,8 @@ func (a *App) View() string {
 	addLines(sep)
 	if a.modelPicker != nil {
 		addLines(a.modelPicker.View())
+	} else if a.loginCancel != nil {
+		addLines(a.loginView())
 	} else {
 		addLines(a.chatView.View())
 	}
@@ -490,6 +514,12 @@ func (a *App) View() string {
 
 // handleModelsLoaded processes the result of an async model fetch.
 func (a *App) handleModelsLoaded(msg ModelsLoadedMsg) (tea.Model, tea.Cmd) {
+	if a.loginCancel != nil {
+		return a, nil
+	}
+	if msg.Provider != "" && msg.Provider != a.activeProvider {
+		return a, nil
+	}
 	if msg.Err != nil {
 		a.chatView.AddMessage(ChatMessage{
 			Role:    RoleSystem,
@@ -551,6 +581,7 @@ func (a *App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 	result, handled := a.tryDispatchCommand(msg.Text)
 	if handled {
 		if result != nil && result.Quit {
+			a.cancelLogin()
 			return a, tea.Quit
 		}
 		cmd := a.applyCommandResult(result)
@@ -599,7 +630,7 @@ func (a *App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 	if a.aiClient == nil {
 		a.chatView.AddMessage(ChatMessage{
 			Role:    RoleSystem,
-			Content: "✗ No API key configured. Run 'skycap setup' or set SKYCAP_ANTHROPIC_API_KEY / SKYCAP_OPENAI_API_KEY / SKYCAP_GEMINI_API_KEY.",
+			Content: "✗ No AI provider configured. Run skycap setup or /provider codex followed by /login.",
 		})
 		return a, nil
 	}
@@ -609,7 +640,7 @@ func (a *App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 			Role:    RoleSystem,
 			Content: "✗ No model selected. Run /model list to choose one.",
 		})
-		return a, fetchModelsCmd(a.aiClient)
+		return a, fetchModelsCmd(a.bgCtx, a.aiClient, a.activeProvider)
 	}
 
 	// Ensure we have an active session.
@@ -769,6 +800,17 @@ func (a *App) handleToolUse(msg ToolUseMsg) (tea.Model, tea.Cmd) {
 	var intakeCmd tea.Cmd
 	if msg.ToolName == "update_intake" {
 		intakeCmd = a.processIntakeToolUseCmd(msg.ToolInput)
+	}
+	if msg.ToolResult != nil {
+		process := intakeCmd
+		intakeCmd = func() tea.Msg {
+			result := intakeToolProcessedMsg{err: fmt.Errorf("tool %s could not be processed", msg.ToolName)}
+			if process != nil {
+				result = process().(intakeToolProcessedMsg)
+			}
+			msg.ToolResult <- result.err
+			return result
+		}
 	}
 	var nextChunk tea.Cmd
 	if a.streamCh != nil {
@@ -1100,24 +1142,24 @@ func (a *App) layout() {
 }
 
 // newAIProvider creates an AI provider based on the global config's default provider.
-// Returns nil if no API key is available for the configured provider.
+// Returns nil for an unsupported provider or missing API credentials.
 func newAIProvider(cfg *config.GlobalConfig) ai.Provider {
 	return newAIProviderForName(cfg, cfg.ResolveProvider())
 }
 
 // newAIProviderForName creates an AI provider for the given provider name.
 // The model is resolved from per-provider config, falling back to defaults.
-// Returns nil if no API key is available.
+// Returns nil for an unsupported provider or missing API credentials.
 func newAIProviderForName(cfg *config.GlobalConfig, provider string) ai.Provider {
 	model := cfg.ResolveModelForProvider(provider)
 
 	switch provider {
-	case "openai":
-		apiKey := cfg.ResolveOpenAIAPIKey()
-		if apiKey == "" {
+	case "codex":
+		dir, err := config.DataDir()
+		if err != nil {
 			return nil
 		}
-		return ai.NewOpenAIClient(apiKey, model)
+		return ai.NewCodexClient(model, filepath.Join(dir, "codex"))
 	case "gemini":
 		apiKey := cfg.ResolveGeminiAPIKey()
 		if apiKey == "" {
@@ -1127,12 +1169,14 @@ func newAIProviderForName(cfg *config.GlobalConfig, provider string) ai.Provider
 	case "ollama":
 		baseURL := cfg.ResolveOllamaBaseURL()
 		return ai.NewOllamaClient(model, baseURL)
-	default: // "anthropic"
+	case "anthropic":
 		apiKey := cfg.ResolveAPIKey()
 		if apiKey == "" {
 			return nil
 		}
 		return ai.NewClient(apiKey, model)
+	default:
+		return nil
 	}
 }
 
@@ -1148,4 +1192,3 @@ func renderLogo() string {
 
 	return dim.Render("◆ ") + bright.Render("skycap") + dim.Render(" ──")
 }
-

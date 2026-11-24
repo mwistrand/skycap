@@ -12,8 +12,9 @@ import (
 
 // ModelsLoadedMsg is sent when the async model fetch completes.
 type ModelsLoadedMsg struct {
-	Models []ai.ModelInfo
-	Err    error
+	Provider string
+	Models   []ai.ModelInfo
+	Err      error
 }
 
 // ModelSelectedMsg is sent when the user picks a model from the picker.
@@ -25,10 +26,10 @@ type ModelSelectedMsg struct {
 type ModelPickerDismissedMsg struct{}
 
 // fetchModelsCmd returns a tea.Cmd that fetches models from the provider.
-func fetchModelsCmd(provider ai.Provider) tea.Cmd {
+func fetchModelsCmd(ctx context.Context, provider ai.Provider, name string) tea.Cmd {
 	return func() tea.Msg {
-		models, err := provider.ListModels(context.Background())
-		return ModelsLoadedMsg{Models: models, Err: err}
+		models, err := provider.ListModels(ctx)
+		return ModelsLoadedMsg{Provider: name, Models: models, Err: err}
 	}
 }
 
@@ -121,7 +122,7 @@ func (p *ModelPicker) View() string {
 	subtitle := StyleDimText.Render("  ↑/↓ navigate · Enter select · Esc cancel")
 	sb.WriteString(title + "\n")
 	sb.WriteString(subtitle + "\n")
-	sb.WriteString(StyleDimText.Render("  " + strings.Repeat("─", p.width-4)) + "\n")
+	sb.WriteString(StyleDimText.Render("  "+strings.Repeat("─", p.width-4)) + "\n")
 
 	visible := p.visibleRows()
 	end := p.offset + visible

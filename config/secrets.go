@@ -34,7 +34,6 @@ var secretTimeout = 10 * time.Second
 // reader and writer.
 var secretAccounts = map[string]string{
 	"anthropic": "anthropic",
-	"openai":    "openai",
 	"gemini":    "gemini",
 	"jira":      "jira",
 }
