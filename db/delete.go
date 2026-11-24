@@ -148,10 +148,10 @@ func (s *SQLiteStore) DeleteAll(ctx context.Context) error {
 	return tx.Commit()
 }
 
-// ListProductArtifactFiles returns file paths for all artifacts under a product.
+// ListProductArtifactFiles returns file paths for Skycap-owned artifacts under a product.
 func (s *SQLiteStore) ListProductArtifactFiles(ctx context.Context, productID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT file_path FROM artifacts WHERE product_id = ?", productID)
+		"SELECT file_path FROM artifacts WHERE product_id = ? AND file_owned = 1", productID)
 	if err != nil {
 		return nil, err
 	}
@@ -159,10 +159,10 @@ func (s *SQLiteStore) ListProductArtifactFiles(ctx context.Context, productID st
 	return scanPaths(rows)
 }
 
-// ListFeatureArtifactFiles returns file paths for all artifacts under a feature.
+// ListFeatureArtifactFiles returns file paths for Skycap-owned artifacts under a feature.
 func (s *SQLiteStore) ListFeatureArtifactFiles(ctx context.Context, featureID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT file_path FROM artifacts WHERE feature_id = ?", featureID)
+		"SELECT file_path FROM artifacts WHERE feature_id = ? AND file_owned = 1", featureID)
 	if err != nil {
 		return nil, err
 	}
@@ -170,9 +170,9 @@ func (s *SQLiteStore) ListFeatureArtifactFiles(ctx context.Context, featureID st
 	return scanPaths(rows)
 }
 
-// ListAllArtifactFiles returns file paths for all artifacts in the database.
+// ListAllArtifactFiles returns file paths for Skycap-owned artifacts in the database.
 func (s *SQLiteStore) ListAllArtifactFiles(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT file_path FROM artifacts")
+	rows, err := s.db.QueryContext(ctx, "SELECT file_path FROM artifacts WHERE file_owned = 1")
 	if err != nil {
 		return nil, err
 	}

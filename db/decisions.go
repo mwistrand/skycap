@@ -150,8 +150,8 @@ func (s *SQLiteStore) FinalizeDecision(ctx context.Context, decisionID, alternat
 		return fmt.Errorf("finalize decision: begin: %w", err)
 	}
 	defer tx.Rollback()
-	var current string
-	if err := tx.QueryRowContext(ctx, `SELECT status FROM decision_briefs WHERE id = ?`, decisionID).Scan(&current); err != nil {
+	var current, featureID, productID string
+	if err := tx.QueryRowContext(ctx, `SELECT status, product_id, feature_id FROM decision_briefs WHERE id = ?`, decisionID).Scan(&current, &productID, &featureID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("finalize decision: decision %q not found", decisionID)
 		}
@@ -173,6 +173,9 @@ func (s *SQLiteStore) FinalizeDecision(ctx context.Context, decisionID, alternat
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE decision_briefs SET status = ?, chosen_option = ?, rationale = ?, scope_in = ?, scope_out = ?, change_condition = ?, updated_at = ? WHERE id = ?`, status, chosen, rationale, scopeIn, scopeOut, changeCondition, now, decisionID); err != nil {
 		return fmt.Errorf("finalize decision: save decision: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE artifacts SET review_status = 'needs-review', review_reason = ?, proposed_revision = CASE WHEN review_status = 'current' OR proposed_revision IS NULL OR proposed_revision = '' THEN ? ELSE proposed_revision END, updated_at = ? WHERE product_id = ? AND feature_id = ?`, "Decision changed: "+decisionID, "Review this document against the selected option and scope.", now, productID, featureID); err != nil {
+		return fmt.Errorf("finalize decision: flag artifacts: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("finalize decision: commit: %w", err)

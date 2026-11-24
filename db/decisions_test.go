@@ -19,6 +19,17 @@ func TestDecisionBriefLifecycle(t *testing.T) {
 	if _, err := store.CreateDecisionBrief(t.Context(), p.ID, f.ID, "another", "another", "owner", nil); err == nil {
 		t.Fatal("expected one open decision brief per feature")
 	}
+	fid := f.ID
+	artifact, err := store.RecordArtifact(t.Context(), p.ID, &fid, "spec", "Export spec", "features/export/spec.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetArtifactReview(t.Context(), p.ID, artifact.ID, "old proposal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ResolveArtifactReview(t.Context(), p.ID, artifact.ID); err != nil {
+		t.Fatal(err)
+	}
 	option, err := store.AddDecisionAlternative(t.Context(), brief.ID, "CSV export", "fast recurring downloads", "fits the current workflow", "unknown adoption", "medium", "file permissions", "format maintenance")
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +43,13 @@ func TestDecisionBriefLifecycle(t *testing.T) {
 	got, err := store.GetLatestDecisionBrief(t.Context(), f.ID)
 	if err != nil || got == nil || got.Status != "build" || got.ChosenOption.String != "CSV export" {
 		t.Fatalf("decision = %+v, err = %v", got, err)
+	}
+	artifacts, err := store.ListArtifacts(t.Context(), p.ID, &fid)
+	if err != nil || len(artifacts) != 1 || artifacts[0].ReviewStatus != "needs-review" {
+		t.Fatalf("artifacts after decision = %+v, err = %v", artifacts, err)
+	}
+	if artifacts[0].ProposedRevision.String == "old proposal" {
+		t.Fatal("resolved decision proposal was reused after invalidation")
 	}
 	options, err := store.ListDecisionAlternatives(t.Context(), brief.ID)
 	if err != nil || len(options) != 2 || !options[0].Selected {

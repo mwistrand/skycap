@@ -39,12 +39,17 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 			launch, _ = store.GetLatestLaunchReview(ctx, f.ID)
 		}
 	}
+	artifacts, _ := store.ListArtifacts(ctx, p.ID, nil)
+	if featureID != nil {
+		featureArtifacts, _ := store.ListArtifacts(ctx, p.ID, featureID)
+		artifacts = append(artifacts, featureArtifacts...)
+	}
 
 	// Find the most recent session.
 	sessions, _ := store.ListSessions(ctx, p.ID, featureID)
 	if len(sessions) == 0 {
 		// Product exists but no sessions — show minimal briefing.
-		return minimalBriefing(p, feature, roadmap, outcome, nextAction, launch)
+		return minimalBriefing(p, feature, roadmap, outcome, nextAction, launch, artifacts)
 	}
 
 	latestSession := sessions[0]
@@ -100,7 +105,8 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 	sb.WriteString("\n  Intake progress:\n")
 	sb.WriteString(formatIntakeProgress(intakeData, isFeature))
 	sb.WriteString("\n")
-	if roadmap != nil || outcome != nil || nextAction != nil || launch != nil {
+	artifactStatus := formatArtifactStatus(artifacts)
+	if roadmap != nil || outcome != nil || nextAction != nil || launch != nil || artifactStatus != "" {
 		sb.WriteString("\n  Product loop:\n")
 		if roadmap != nil {
 			sb.WriteString("    ▸ Roadmap saved; review priorities with /roadmap show\n")
@@ -121,6 +127,9 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 				sb.WriteString(" — due now")
 			}
 			sb.WriteByte('\n')
+		}
+		if artifactStatus != "" {
+			sb.WriteString(artifactStatus)
 		}
 	}
 
@@ -161,13 +170,14 @@ func noProductBriefing() []ChatMessage {
 }
 
 // minimalBriefing returns a card for a product with no sessions yet.
-func minimalBriefing(p *db.Product, feature *db.Feature, roadmap *db.Roadmap, outcome *db.OutcomeMeasure, nextAction *db.NextAction, launch *db.LaunchReview) []ChatMessage {
+func minimalBriefing(p *db.Product, feature *db.Feature, roadmap *db.Roadmap, outcome *db.OutcomeMeasure, nextAction *db.NextAction, launch *db.LaunchReview, artifacts []db.Artifact) []ChatMessage {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Welcome back — %s\n\n", p.Name))
 	if feature != nil {
 		sb.WriteString(fmt.Sprintf("  Feature: %s\n", feature.Name))
 	}
-	if roadmap != nil || outcome != nil || nextAction != nil || launch != nil {
+	artifactStatus := formatArtifactStatus(artifacts)
+	if roadmap != nil || outcome != nil || nextAction != nil || launch != nil || artifactStatus != "" {
 		sb.WriteString("\n  Product loop:\n")
 		if roadmap != nil {
 			sb.WriteString("    ▸ Roadmap saved; review priorities with /roadmap show\n")
@@ -180,6 +190,9 @@ func minimalBriefing(p *db.Product, feature *db.Feature, roadmap *db.Roadmap, ou
 		}
 		if launch != nil {
 			sb.WriteString(fmt.Sprintf("    ▸ Launch: %s; review %s\n", launch.Status, launch.FollowUpAt.UTC().Format("2006-01-02")))
+		}
+		if artifactStatus != "" {
+			sb.WriteString(artifactStatus)
 		}
 	}
 	sb.WriteString("  No sessions yet.\n\n")

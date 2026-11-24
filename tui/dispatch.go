@@ -135,6 +135,8 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 		return a.handleRoadmapCmd(ctx, args)
 	case "launch":
 		return a.handleLaunchCmd(ctx, args)
+	case "artifact":
+		return a.handleArtifactCmd(ctx, args)
 	case "status":
 		return a.handleStatusCmd(ctx)
 	case "session":
@@ -505,6 +507,111 @@ func (a *App) handleLaunchCmd(ctx context.Context, args []string) *CommandResult
 	}
 }
 
+// handleArtifactCmd records source-of-truth and document-review metadata. It
+// deliberately never edits the artifact file, so human changes stay intact.
+func (a *App) handleArtifactCmd(ctx context.Context, args []string) *CommandResult {
+	if len(args) == 0 {
+		return sysMsg(artifactHelp())
+	}
+	if a.ctx == nil || a.ctx.ProductSlug == "" {
+		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
+	}
+	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if p == nil {
+		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
+	}
+
+	switch args[0] {
+	case "register":
+		if len(args) != 4 {
+			return &CommandResult{Err: fmt.Errorf("usage: /artifact register <type> <title> <path>")}
+		}
+		var featureID *string
+		if a.ctx.FeatureSlug != "" {
+			feature, _ := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
+			if feature != nil {
+				featureID = &feature.ID
+			}
+		}
+		basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
+		filePath := normalizeRegisteredArtifactPath(basePath, args[3])
+		artifact, err := a.store.RecordExternalArtifact(ctx, p.ID, featureID, args[1], args[2], filePath)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(fmt.Sprintf("Registered artifact %s (%s). Mark it authoritative with /artifact source %s.", artifact.Title, artifact.FilePath, artifact.ID))
+
+	case "show":
+		if len(args) != 1 {
+			return &CommandResult{Err: fmt.Errorf("usage: /artifact show")}
+		}
+		var featureID *string
+		if a.ctx.FeatureSlug != "" {
+			feature, _ := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
+			if feature != nil {
+				featureID = &feature.ID
+			}
+		}
+		artifacts, err := a.store.ListArtifacts(ctx, p.ID, nil)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if featureID != nil {
+			featureArtifacts, err := a.store.ListArtifacts(ctx, p.ID, featureID)
+			if err != nil {
+				return &CommandResult{Err: err}
+			}
+			artifacts = append(artifacts, featureArtifacts...)
+		}
+		if len(artifacts) == 0 {
+			return sysMsg("No artifacts in the active context.")
+		}
+		return sysMsg(formatArtifactReviews(artifacts))
+
+	case "source":
+		if len(args) != 2 {
+			return &CommandResult{Err: fmt.Errorf("usage: /artifact source <artifact-id>")}
+		}
+		if err := a.store.SetArtifactSourceOfTruth(ctx, p.ID, args[1]); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg("Marked artifact as the source of truth.")
+
+	case "review":
+		if len(args) != 3 {
+			return &CommandResult{Err: fmt.Errorf("usage: /artifact review <artifact-id> <proposed-revision>")}
+		}
+		if err := a.store.SetArtifactReview(ctx, p.ID, args[1], args[2]); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg("Saved the proposed revision without changing the artifact file.")
+
+	case "update":
+		if len(args) != 3 {
+			return &CommandResult{Err: fmt.Errorf("usage: /artifact update <artifact-id> <stakeholder-update>")}
+		}
+		if err := a.store.SetArtifactStakeholderUpdate(ctx, p.ID, args[1], args[2]); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg("Saved the stakeholder update draft without changing the artifact file.")
+
+	case "resolve":
+		if len(args) != 2 {
+			return &CommandResult{Err: fmt.Errorf("usage: /artifact resolve <artifact-id>")}
+		}
+		if err := a.store.ResolveArtifactReview(ctx, p.ID, args[1]); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg("Marked the artifact review as handled.")
+
+	default:
+		return &CommandResult{Err: fmt.Errorf("unknown artifact command %q", args[0])}
+	}
+}
+
 // handleProductCmd dispatches /product subcommands.
 func (a *App) handleProductCmd(ctx context.Context, args []string) *CommandResult {
 	if len(args) == 0 {
@@ -728,6 +835,9 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 	sb.WriteString("  Product   ")
 	sb.WriteString(formatArtifactChecklist(productArtifacts, []string{"prd", "competitive", "glossary", "deep-dive"}))
 	sb.WriteString("\n")
+	if artifactStatus := formatArtifactStatus(productArtifacts); artifactStatus != "" {
+		sb.WriteString(artifactStatus)
+	}
 
 	if activeFeature != nil {
 		fid := activeFeature.ID
@@ -739,6 +849,9 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 		sb.WriteString(fmt.Sprintf("  %-10s", activeFeature.Name))
 		sb.WriteString(formatArtifactChecklist(fArtifacts, []string{"research-brief", "decision-brief", "spec", "stories"}))
 		sb.WriteString("\n")
+		if artifactStatus := formatArtifactStatus(fArtifacts); artifactStatus != "" {
+			sb.WriteString(artifactStatus)
+		}
 		activeDecision, err = a.store.GetLatestDecisionBrief(ctx, activeFeature.ID)
 		if err != nil {
 			return &CommandResult{Err: err}
@@ -1580,6 +1693,16 @@ func launchHelp() string {
 Categories: beta-feedback, journey, defects, security, infrastructure, instrumentation, rollout, rollback, support, communication.`
 }
 
+func artifactHelp() string {
+	return `Artifact review
+  /artifact register <type> <title> <path>
+  /artifact show
+  /artifact source <artifact-id>
+  /artifact review <artifact-id> <proposed-revision>
+  /artifact update <artifact-id> <stakeholder-update>
+  /artifact resolve <artifact-id>`
+}
+
 func formatLaunchReview(review *db.LaunchReview, checks []db.LaunchCheck) string {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Launch review [%s] — %s\n\n", review.Status, review.ID))
@@ -1922,8 +2045,13 @@ func (a *App) handleExportMarkdown(ctx context.Context, targetPath string) *Comm
 	basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
 	var copied int
 	var failures []string
+	var skipped []string
 
 	for _, artifact := range allArtifacts {
+		if !artifact.FileOwned {
+			skipped = append(skipped, artifact.Title)
+			continue
+		}
 		content, err := readFile(basePath, artifact.FilePath)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("read %s: %v", artifact.FilePath, err))
@@ -1944,7 +2072,26 @@ func (a *App) handleExportMarkdown(ctx context.Context, targetPath string) *Comm
 	if len(failures) > 0 {
 		summary += fmt.Sprintf("\n%d failed:\n  - %s", len(failures), strings.Join(failures, "\n  - "))
 	}
+	if len(skipped) > 0 {
+		summary += fmt.Sprintf("\nSkipped %d external reference(s): %s", len(skipped), strings.Join(skipped, ", "))
+	}
 	return sysMsg(summary)
+}
+
+func normalizeRegisteredArtifactPath(basePath, path string) string {
+	cleaned := filepath.Clean(path)
+	if !filepath.IsAbs(cleaned) {
+		return cleaned
+	}
+	base, err := filepath.Abs(basePath)
+	if err != nil {
+		return cleaned
+	}
+	relative, err := filepath.Rel(base, cleaned)
+	if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return relative
+	}
+	return cleaned
 }
 
 func readFile(basePath, relativePath string) (string, error) {
@@ -2814,6 +2961,8 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
                                   Set product direction and priorities
   /launch <create|draft|check|update|status|show>
                                   Review launch readiness and adoption
+  /artifact <register|show|source|review|update|resolve>
+                                  Track document authority and changes
   /provider [<name>]              Switch AI provider
   /model [list|<name>]            Show, list, or switch models
   /session <start|list|recap|checkpoint|resume|delete|history|reset>
@@ -2842,6 +2991,57 @@ func formatArtifactChecklist(artifacts []db.Artifact, types []string) string {
 		}
 	}
 	return strings.Join(parts, "  ")
+}
+
+func formatArtifactReviews(artifacts []db.Artifact) string {
+	var sb strings.Builder
+	sb.WriteString("Artifacts\n")
+	for _, artifact := range artifacts {
+		sb.WriteString(fmt.Sprintf("\n  %s [%s]\n  ID: %s\n  Path: %s\n", artifact.Title, artifact.Type, artifact.ID, artifact.FilePath))
+		if artifact.FileOwned {
+			sb.WriteString("  Ownership: Skycap\n")
+		} else {
+			sb.WriteString("  Ownership: external reference\n")
+		}
+		if artifact.SourceOfTruth {
+			sb.WriteString("  Source of truth: yes\n")
+		}
+		sb.WriteString("  Review: " + artifact.ReviewStatus + "\n")
+		if artifact.ReviewReason.Valid {
+			sb.WriteString("  Reason: " + artifact.ReviewReason.String + "\n")
+		}
+		if artifact.ProposedRevision.Valid {
+			sb.WriteString("  Proposed revision: " + artifact.ProposedRevision.String + "\n")
+		}
+		if artifact.StakeholderUpdate.Valid {
+			sb.WriteString("  Stakeholder update: " + artifact.StakeholderUpdate.String + "\n")
+		}
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+func formatArtifactStatus(artifacts []db.Artifact) string {
+	var source string
+	var reviews []string
+	for _, artifact := range artifacts {
+		if artifact.SourceOfTruth {
+			source = fmt.Sprintf("  Source of truth: %s (%s)\n", artifact.Title, artifact.FilePath)
+		}
+		if artifact.ReviewStatus == "needs-review" {
+			reviews = append(reviews, artifact.Title)
+		}
+	}
+	if source == "" && len(reviews) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	if source != "" {
+		sb.WriteString(source)
+	}
+	if len(reviews) > 0 {
+		sb.WriteString(fmt.Sprintf("  Documents needing review: %s → /artifact show\n", strings.Join(reviews, ", ")))
+	}
+	return sb.String()
 }
 
 func titleCase(s string) string {

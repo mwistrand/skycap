@@ -219,12 +219,15 @@ func (s *SQLiteStore) UpdateEvidenceFinding(ctx context.Context, id, text string
 	if n, _ := result.RowsAffected(); n == 0 {
 		return fmt.Errorf("update evidence finding: finding %q not found", id)
 	}
-	return nil
+	return s.flagArtifactsForFinding(ctx, id)
 }
 
 // DeleteEvidenceFinding discards a finding without deleting the source or
 // passage it came from. Any links are removed by the FK cascade.
 func (s *SQLiteStore) DeleteEvidenceFinding(ctx context.Context, id string) error {
+	if err := s.flagArtifactsForFinding(ctx, id); err != nil {
+		return err
+	}
 	result, err := s.db.ExecContext(ctx, `DELETE FROM evidence_findings WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete evidence finding: %w", err)
@@ -254,7 +257,59 @@ func (s *SQLiteStore) LinkEvidenceFinding(ctx context.Context, findingID, target
 	if err != nil {
 		return nil, fmt.Errorf("link evidence finding: %w", err)
 	}
+	if err := s.flagArtifactsForFinding(ctx, findingID); err != nil {
+		return nil, err
+	}
 	return &EvidenceLink{ID: id, FindingID: findingID, TargetType: targetType, TargetID: targetID, Relation: relation, CreatedAt: now}, nil
+}
+
+// flagArtifactsForFinding invalidates documents in the source scope and in any
+// decision scope linked to the finding. It never edits the document file.
+func (s *SQLiteStore) flagArtifactsForFinding(ctx context.Context, findingID string) error {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT es.product_id, es.feature_id
+		FROM evidence_findings ef JOIN evidence_sources es ON es.id = ef.source_id
+		WHERE ef.id = ?
+		UNION
+		SELECT db.product_id, db.feature_id
+		FROM evidence_links el JOIN decision_briefs db ON db.id = el.target_id
+		WHERE el.finding_id = ? AND el.target_type = 'decision'`, findingID, findingID)
+	if err != nil {
+		return fmt.Errorf("flag artifacts for finding: find scopes: %w", err)
+	}
+	var scopes []struct {
+		productID string
+		featureID sql.NullString
+	}
+
+	for rows.Next() {
+		var scope struct {
+			productID string
+			featureID sql.NullString
+		}
+		if err := rows.Scan(&scope.productID, &scope.featureID); err != nil {
+			return fmt.Errorf("flag artifacts for finding: scan scope: %w", err)
+		}
+		scopes = append(scopes, scope)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("flag artifacts for finding: close scopes: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	const proposal = "Review claims affected by this evidence and update the document if needed."
+	for _, scope := range scopes {
+		var feature *string
+		if scope.featureID.Valid {
+			feature = &scope.featureID.String
+		}
+		if err := s.flagArtifactsForScope(ctx, scope.productID, feature, "Evidence changed: "+findingID, proposal); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ListEvidenceLinks returns links in creation order.

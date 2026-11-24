@@ -65,20 +65,20 @@ func (s *SQLiteStore) GetArtifactByType(ctx context.Context, productID string, f
 
 	if featureID != nil {
 		row = s.db.QueryRowContext(ctx,
-			`SELECT id, product_id, feature_id, type, title, file_path, draft, generated_at, updated_at
-			 FROM artifacts WHERE product_id = ? AND feature_id = ? AND type = ? AND draft = 0
+			`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
+			 FROM artifacts WHERE product_id = ? AND feature_id = ? AND type = ? AND draft = 0 AND file_owned = 1
 			 ORDER BY generated_at DESC LIMIT 1`, productID, *featureID, artifactType,
 		)
 	} else {
 		row = s.db.QueryRowContext(ctx,
-			`SELECT id, product_id, feature_id, type, title, file_path, draft, generated_at, updated_at
-			 FROM artifacts WHERE product_id = ? AND feature_id IS NULL AND type = ? AND draft = 0
+			`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
+			 FROM artifacts WHERE product_id = ? AND feature_id IS NULL AND type = ? AND draft = 0 AND file_owned = 1
 			 ORDER BY generated_at DESC LIMIT 1`, productID, artifactType,
 		)
 	}
 
 	var a Artifact
-	err := row.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.Draft, &a.GeneratedAt, &a.UpdatedAt)
+	err := row.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.Draft, &a.FileOwned, &a.SourceOfTruth, &a.ReviewStatus, &a.ReviewReason, &a.ProposedRevision, &a.StakeholderUpdate, &a.GeneratedAt, &a.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

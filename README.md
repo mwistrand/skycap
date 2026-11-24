@@ -74,6 +74,7 @@ skycap version
 | `/next <set\|show\|clear>` | Save the next consequential action |
 | `/roadmap <context\|add\|move\|remove\|show>` | Set product direction and priorities |
 | `/launch <create\|draft\|check\|update\|status\|show>` | Review launch readiness and adoption |
+| `/artifact <register\|show\|source\|review\|update\|resolve>` | Track document authority and changes |
 | `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
@@ -130,6 +131,10 @@ Once intake is complete, generate artifacts with `/generate <type>`. Feature spe
 Product-level artifacts require completed product intake. Feature-level artifacts also require a completed feature intake and an active feature (`/feature open <slug>`).
 
 Generated files are written to the output directory configured in `.skycaprc` (defaults to `./docs/<product-slug>/`). Product artifacts are written as `product.<type>.md`; feature artifacts go under `features/<slug>/<type>.md`.
+
+### Artifact review
+
+Register an existing design or implementation with `/artifact register`, then mark the current source of truth with `/artifact source <id>`. Registered paths are external references: reset never deletes them, and Markdown export skips them. Changes to linked evidence or decisions flag affected documents without overwriting their files. Use `/artifact show` to inspect the reason, proposed revision, or stakeholder update draft, and `/artifact resolve <id>` after review.
 
 ### Exporting artifacts
 

@@ -53,15 +53,21 @@ type Checkpoint struct {
 
 // Artifact represents a generated document (PRD, spec, stories, etc.).
 type Artifact struct {
-	ID          string
-	ProductID   string
-	FeatureID   sql.NullString
-	Type        string
-	Title       string
-	FilePath    string
-	Draft       bool
-	GeneratedAt time.Time
-	UpdatedAt   time.Time
+	ID                string
+	ProductID         string
+	FeatureID         sql.NullString
+	Type              string
+	Title             string
+	FilePath          string
+	Draft             bool
+	FileOwned         bool
+	SourceOfTruth     bool
+	ReviewStatus      string
+	ReviewReason      sql.NullString
+	ProposedRevision  sql.NullString
+	StakeholderUpdate sql.NullString
+	GeneratedAt       time.Time
+	UpdatedAt         time.Time
 }
 
 // SessionSummary is a session with its latest checkpoint metadata for display.

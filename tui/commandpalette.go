@@ -387,6 +387,18 @@ func defaultCommandRegistry() []CommandEntry {
 			},
 		},
 		{
+			Name:        "artifact",
+			Description: "Review document authority and changes",
+			Subcommands: []CommandEntry{
+				{Name: "register", Description: "Register an existing document"},
+				{Name: "show", Description: "Show artifacts and review notes"},
+				{Name: "source", Description: "Mark the source of truth"},
+				{Name: "review", Description: "Save a proposed revision"},
+				{Name: "update", Description: "Draft a stakeholder update"},
+				{Name: "resolve", Description: "Mark a review handled"},
+			},
+		},
+		{
 			Name:        "model",
 			Description: "Show, list, or switch models",
 			Subcommands: []CommandEntry{

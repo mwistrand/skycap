@@ -45,6 +45,8 @@ type Store interface {
 	// RecordArtifact records a generated artifact for a product, optionally scoped to a feature.
 	// The optional draft flag marks an artifact as non-final.
 	RecordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string, draft ...bool) (*Artifact, error)
+	// RecordExternalArtifact registers a human-owned document without taking file ownership.
+	RecordExternalArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string) (*Artifact, error)
 	// ListArtifacts returns artifacts for a product, optionally filtered by feature.
 	ListArtifacts(ctx context.Context, productID string, featureID *string) ([]Artifact, error)
 
@@ -54,11 +56,11 @@ type Store interface {
 	DeleteFeature(ctx context.Context, productID, slug string) error
 	// DeleteAll removes all data from the database.
 	DeleteAll(ctx context.Context) error
-	// ListProductArtifactFiles returns file paths for all artifacts under a product.
+	// ListProductArtifactFiles returns file paths for Skycap-owned artifacts under a product.
 	ListProductArtifactFiles(ctx context.Context, productID string) ([]string, error)
-	// ListFeatureArtifactFiles returns file paths for all artifacts under a feature.
+	// ListFeatureArtifactFiles returns file paths for Skycap-owned artifacts under a feature.
 	ListFeatureArtifactFiles(ctx context.Context, featureID string) ([]string, error)
-	// ListAllArtifactFiles returns file paths for all artifacts in the database.
+	// ListAllArtifactFiles returns file paths for Skycap-owned artifacts in the database.
 	ListAllArtifactFiles(ctx context.Context) ([]string, error)
 
 	// RecordJiraIssue records a pushed Jira issue for a story in an artifact.
@@ -69,6 +71,14 @@ type Store interface {
 	UpdateJiraSync(ctx context.Context, issueID string) error
 	// GetArtifactByType returns a specific artifact by product, feature, and type.
 	GetArtifactByType(ctx context.Context, productID string, featureID *string, artifactType string) (*Artifact, error)
+	// SetArtifactSourceOfTruth marks one artifact as the authoritative source in its scope.
+	SetArtifactSourceOfTruth(ctx context.Context, productID, artifactID string) error
+	// SetArtifactReview records a proposed revision without changing the artifact file.
+	SetArtifactReview(ctx context.Context, productID, artifactID, proposal string) error
+	// ResolveArtifactReview marks an artifact's current review as handled.
+	ResolveArtifactReview(ctx context.Context, productID, artifactID string) error
+	// SetArtifactStakeholderUpdate saves a draft update without changing the artifact file.
+	SetArtifactStakeholderUpdate(ctx context.Context, productID, artifactID, update string) error
 
 	// CreateEvidenceSource records a product- or feature-level evidence source.
 	CreateEvidenceSource(ctx context.Context, productID string, featureID *string, reference string, sourceDate *time.Time, userSegment string) (*EvidenceSource, error)

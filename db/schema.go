@@ -76,6 +76,18 @@ var migrations = []Migration{
 		Version: 10,
 		Up:      applyRoadmapAndLaunchSchema,
 	},
+	{
+		Version: 11,
+		Up:      applyArtifactReviewSchema,
+	},
+	{
+		Version: 12,
+		Up:      applyArtifactStakeholderUpdateSchema,
+	},
+	{
+		Version: 13,
+		Up:      applyArtifactOwnershipSchema,
+	},
 }
 
 // init enforces the invariant Migrate relies on: migrations are in
@@ -600,6 +612,35 @@ func applyRoadmapAndLaunchSchema(tx *sql.Tx) error {
 		if _, err := tx.Exec(stmt); err != nil {
 			return fmt.Errorf("create roadmap and launch schema: %w\nstatement: %s", err, stmt)
 		}
+	}
+	return nil
+}
+
+func applyArtifactReviewSchema(tx *sql.Tx) error {
+	statements := []string{
+		`ALTER TABLE artifacts ADD COLUMN source_of_truth BOOLEAN NOT NULL DEFAULT 0`,
+		`ALTER TABLE artifacts ADD COLUMN review_status TEXT NOT NULL DEFAULT 'current' CHECK (review_status IN ('current', 'needs-review'))`,
+		`ALTER TABLE artifacts ADD COLUMN review_reason TEXT`,
+		`ALTER TABLE artifacts ADD COLUMN proposed_revision TEXT`,
+	}
+	for _, stmt := range statements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("add artifact review fields: %w\nstatement: %s", err, stmt)
+		}
+	}
+	return nil
+}
+
+func applyArtifactStakeholderUpdateSchema(tx *sql.Tx) error {
+	if _, err := tx.Exec(`ALTER TABLE artifacts ADD COLUMN stakeholder_update TEXT`); err != nil {
+		return fmt.Errorf("add artifact stakeholder update: %w", err)
+	}
+	return nil
+}
+
+func applyArtifactOwnershipSchema(tx *sql.Tx) error {
+	if _, err := tx.Exec(`ALTER TABLE artifacts ADD COLUMN file_owned BOOLEAN NOT NULL DEFAULT 1`); err != nil {
+		return fmt.Errorf("add artifact ownership: %w", err)
 	}
 	return nil
 }
