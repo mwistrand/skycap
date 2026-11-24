@@ -122,4 +122,22 @@ type Store interface {
 	FinalizeDecision(ctx context.Context, decisionID, alternativeID, status, rationale, scopeIn, scopeOut, changeCondition string) error
 	// ListEvidenceLinksForTarget returns links attached to a decision or assumption.
 	ListEvidenceLinksForTarget(ctx context.Context, targetType, targetID string) ([]EvidenceLink, error)
+
+	// CreateOutcomeMeasure records the expected outcome and guardrail for a feature.
+	CreateOutcomeMeasure(ctx context.Context, productID, featureID, definition, userSegment, baseline, target, observationPeriod, source, owner, guardrail string, reviewAt time.Time) (*OutcomeMeasure, error)
+	// GetOutcomeMeasure returns the measure for a feature, or nil if none exists.
+	GetOutcomeMeasure(ctx context.Context, featureID string) (*OutcomeMeasure, error)
+	// ListOutcomeObservations returns manual measurements in observation order.
+	ListOutcomeObservations(ctx context.Context, measureID string) ([]OutcomeObservation, error)
+	// RecordOutcomeObservation appends a dated manual measurement.
+	RecordOutcomeObservation(ctx context.Context, measureID, value, guardrailValue, source string, observedAt time.Time) (*OutcomeObservation, error)
+	// ReviewOutcome records the continue, change, stop, or inconclusive result.
+	ReviewOutcome(ctx context.Context, measureID, status, summary string) error
+
+	// SetNextAction saves the one consequential action for a feature.
+	SetNextAction(ctx context.Context, productID, featureID, action, owner string, reviewAt time.Time, reason string) (*NextAction, error)
+	// GetNextAction returns the saved action for a feature, or nil if none exists.
+	GetNextAction(ctx context.Context, featureID string) (*NextAction, error)
+	// ClearNextAction removes the saved action for a feature.
+	ClearNextAction(ctx context.Context, featureID string) error
 }

@@ -68,6 +68,10 @@ var migrations = []Migration{
 		Version: 8,
 		Up:      applyArtifactDraftSchema,
 	},
+	{
+		Version: 9,
+		Up:      applyOutcomeAndNextActionSchema,
+	},
 }
 
 // init enforces the invariant Migrate relies on: migrations are in
@@ -472,6 +476,57 @@ func applyDecisionSchema(tx *sql.Tx) error {
 func applyArtifactDraftSchema(tx *sql.Tx) error {
 	if _, err := tx.Exec(`ALTER TABLE artifacts ADD COLUMN draft BOOLEAN NOT NULL DEFAULT 0`); err != nil {
 		return fmt.Errorf("add artifact draft flag: %w", err)
+	}
+	return nil
+}
+
+func applyOutcomeAndNextActionSchema(tx *sql.Tx) error {
+	statements := []string{
+		`CREATE TABLE outcome_measures (
+			id                  TEXT PRIMARY KEY,
+			product_id          TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+			feature_id          TEXT NOT NULL UNIQUE REFERENCES features(id) ON DELETE CASCADE,
+			definition          TEXT NOT NULL,
+			user_segment        TEXT NOT NULL,
+			baseline            TEXT NOT NULL,
+			target              TEXT NOT NULL,
+			observation_period  TEXT NOT NULL,
+			source              TEXT NOT NULL,
+			owner               TEXT NOT NULL,
+			guardrail           TEXT NOT NULL,
+			review_at           DATETIME NOT NULL,
+			status              TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'continue', 'change', 'stop', 'inconclusive')),
+			review_summary      TEXT,
+			reviewed_at         DATETIME,
+			created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE outcome_observations (
+			id               TEXT PRIMARY KEY,
+			measure_id       TEXT NOT NULL REFERENCES outcome_measures(id) ON DELETE CASCADE,
+			value            TEXT NOT NULL,
+			guardrail_value  TEXT NOT NULL,
+			source           TEXT,
+			observed_at      DATETIME NOT NULL,
+			created_at       DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE next_actions (
+			id          TEXT PRIMARY KEY,
+			product_id  TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+			feature_id  TEXT NOT NULL UNIQUE REFERENCES features(id) ON DELETE CASCADE,
+			action      TEXT NOT NULL,
+			owner       TEXT NOT NULL,
+			review_at   DATETIME NOT NULL,
+			reason      TEXT,
+			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX idx_outcome_observations_measure_id ON outcome_observations(measure_id, observed_at)`,
+	}
+	for _, stmt := range statements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("create outcome schema: %w\nstatement: %s", err, stmt)
+		}
 	}
 	return nil
 }

@@ -127,6 +127,10 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 		return a.handleResearchCmd(ctx, args)
 	case "decision":
 		return a.handleDecisionCmd(ctx, args)
+	case "outcome":
+		return a.handleOutcomeCmd(ctx, args)
+	case "next":
+		return a.handleNextCmd(ctx, args)
 	case "status":
 		return a.handleStatusCmd(ctx)
 	case "session":
@@ -154,6 +158,154 @@ func (a *App) dispatchCommand(name string, args []string) *CommandResult {
 		return &CommandResult{
 			Err: fmt.Errorf("unknown command: /%s", name),
 		}
+	}
+}
+
+// handleOutcomeCmd records one expected outcome, manual observations, and the
+// developer's follow-up decision for the active feature.
+func (a *App) handleOutcomeCmd(ctx context.Context, args []string) *CommandResult {
+	if len(args) == 0 || args[0] == "help" {
+		return sysMsg(outcomeHelp())
+	}
+	p, feature, featureID, err := a.evidenceContext(ctx)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if feature == nil || featureID == nil {
+		return &CommandResult{Err: fmt.Errorf("/outcome requires an active feature — run /feature open <slug> first")}
+	}
+
+	switch args[0] {
+	case "plan", "create":
+		if len(args) != 10 {
+			return &CommandResult{Err: fmt.Errorf("usage: /outcome plan <definition> <user-segment> <baseline> <target> <observation-period> <source> <owner> <guardrail> <YYYY-MM-DD>")}
+		}
+		reviewAt, err := time.Parse("2006-01-02", args[9])
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("review date must use YYYY-MM-DD: %w", err)}
+		}
+		measure, err := a.store.CreateOutcomeMeasure(ctx, p.ID, *featureID, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], reviewAt)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(formatOutcome(measure, nil))
+
+	case "observe":
+		if len(args) < 4 || len(args) > 5 {
+			return &CommandResult{Err: fmt.Errorf("usage: /outcome observe <outcome-value> <guardrail-value> <source> [YYYY-MM-DD]")}
+		}
+		measure, err := a.store.GetOutcomeMeasure(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if measure == nil {
+			return &CommandResult{Err: fmt.Errorf("no outcome measure — use /outcome plan first")}
+		}
+		observedAt := time.Now().UTC()
+		if len(args) == 5 {
+			observedAt, err = time.Parse("2006-01-02", args[4])
+			if err != nil {
+				return &CommandResult{Err: fmt.Errorf("observation date must use YYYY-MM-DD: %w", err)}
+			}
+		}
+		if _, err := a.store.RecordOutcomeObservation(ctx, measure.ID, args[1], args[2], args[3], observedAt); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg("Recorded outcome observation. Use /outcome review after comparing it with the original target and guardrail.")
+
+	case "review":
+		if len(args) < 3 {
+			return &CommandResult{Err: fmt.Errorf("usage: /outcome review <continue|change|stop|inconclusive> <summary>")}
+		}
+		measure, err := a.store.GetOutcomeMeasure(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if measure == nil {
+			return &CommandResult{Err: fmt.Errorf("no outcome measure to review")}
+		}
+		if err := a.store.ReviewOutcome(ctx, measure.ID, args[1], strings.Join(args[2:], " ")); err != nil {
+			return &CommandResult{Err: err}
+		}
+		if args[1] == "inconclusive" {
+			return sysMsg("Recorded an inconclusive outcome review. The result remains unresolved; set a next learning action.")
+		}
+		return sysMsg(fmt.Sprintf("Recorded outcome review: %s.", args[1]))
+
+	case "show":
+		if len(args) != 1 {
+			return &CommandResult{Err: fmt.Errorf("usage: /outcome show")}
+		}
+		measure, err := a.store.GetOutcomeMeasure(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if measure == nil {
+			return sysMsg("No outcome measure yet. Use /outcome plan to define the expected result and guardrail.")
+		}
+		observations, err := a.store.ListOutcomeObservations(ctx, measure.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(formatOutcome(measure, observations))
+
+	default:
+		return &CommandResult{Err: fmt.Errorf("unknown outcome command %q", args[0])}
+	}
+}
+
+// handleNextCmd saves the one consequential action shown on return.
+func (a *App) handleNextCmd(ctx context.Context, args []string) *CommandResult {
+	if len(args) == 0 || args[0] == "help" {
+		return sysMsg(nextActionHelp())
+	}
+	p, feature, featureID, err := a.evidenceContext(ctx)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if feature == nil || featureID == nil {
+		return &CommandResult{Err: fmt.Errorf("/next requires an active feature — run /feature open <slug> first")}
+	}
+
+	switch args[0] {
+	case "set":
+		if len(args) < 4 || len(args) > 5 {
+			return &CommandResult{Err: fmt.Errorf("usage: /next set <action> <owner> <YYYY-MM-DD> [reason]")}
+		}
+		reviewAt, err := time.Parse("2006-01-02", args[3])
+		if err != nil {
+			return &CommandResult{Err: fmt.Errorf("review date must use YYYY-MM-DD: %w", err)}
+		}
+		action, err := a.store.SetNextAction(ctx, p.ID, *featureID, args[1], args[2], reviewAt, optionalArg(args, 4))
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg(formatNextAction(action))
+
+	case "show":
+		if len(args) != 1 {
+			return &CommandResult{Err: fmt.Errorf("usage: /next show")}
+		}
+		action, err := a.store.GetNextAction(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if action == nil {
+			return sysMsg("No next action saved. Use /next set to record the next consequential step.")
+		}
+		return sysMsg(formatNextAction(action))
+
+	case "clear":
+		if len(args) != 1 {
+			return &CommandResult{Err: fmt.Errorf("usage: /next clear")}
+		}
+		if err := a.store.ClearNextAction(ctx, *featureID); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg("Cleared the saved next action.")
+
+	default:
+		return &CommandResult{Err: fmt.Errorf("unknown next command %q", args[0])}
 	}
 }
 
@@ -332,6 +484,8 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 	var activeFeature *db.Feature
 	var featureArtifacts []db.Artifact
 	var activeDecision *db.DecisionBrief
+	var activeOutcome *db.OutcomeMeasure
+	var activeNextAction *db.NextAction
 
 	if a.ctx.FeatureSlug != "" {
 		f, err := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
@@ -340,6 +494,14 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 		}
 		if f != nil {
 			activeFeature = f
+			activeOutcome, err = a.store.GetOutcomeMeasure(ctx, f.ID)
+			if err != nil {
+				return &CommandResult{Err: err}
+			}
+			activeNextAction, err = a.store.GetNextAction(ctx, f.ID)
+			if err != nil {
+				return &CommandResult{Err: err}
+			}
 			sb.WriteString(fmt.Sprintf("\n  Active feature: %s\n", f.Name))
 			sb.WriteString("  ──────────────────────────────────\n")
 			sb.WriteString(formatIntakeProgress(f.IntakeData, true))
@@ -376,6 +538,15 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 		if activeDecision != nil && activeDecision.ReviewAt.Valid {
 			sb.WriteString(fmt.Sprintf("\n  Decision review date: %s\n", activeDecision.ReviewAt.Time.UTC().Format("2006-01-02")))
 		}
+		if activeOutcome != nil {
+			sb.WriteString(fmt.Sprintf("\n  Outcome: %s — review %s\n", activeOutcome.Status, activeOutcome.ReviewAt.UTC().Format("2006-01-02")))
+			if activeOutcome.Status == "planned" && !activeOutcome.ReviewAt.After(time.Now().UTC()) {
+				sb.WriteString("  Outcome review is due.\n")
+			}
+		}
+		if activeNextAction != nil {
+			sb.WriteString(fmt.Sprintf("  Next action: %s (%s, review %s)\n", activeNextAction.Action, activeNextAction.Owner, activeNextAction.ReviewAt.UTC().Format("2006-01-02")))
+		}
 	}
 
 	// Suggested next step.
@@ -388,6 +559,12 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 			suggestion = "Compare alternatives → /decision option ..."
 		case !hasArtifact(featureArtifacts, "decision-brief"):
 			suggestion = "Share the decision rationale → /generate decision-brief"
+		case activeOutcome == nil:
+			suggestion = "Define the outcome to measure → /outcome plan ..."
+		case !activeOutcome.ReviewAt.After(time.Now().UTC()) && activeOutcome.Status == "planned":
+			suggestion = "Review the observed outcome → /outcome show"
+		case activeNextAction == nil:
+			suggestion = "Save the next consequential action → /next set ..."
 		}
 	}
 	if suggestion != "" {
@@ -1116,6 +1293,59 @@ func decisionHelp() string {
 Create the brief and compare alternatives before choosing a scope. Accepted evidence can be linked without hiding contradictions.`
 }
 
+func outcomeHelp() string {
+	return `Outcome loop
+
+  /outcome plan <definition> <user-segment> <baseline> <target> <observation-period> <source> <owner> <guardrail> <YYYY-MM-DD>
+  /outcome observe <outcome-value> <guardrail-value> <source> [YYYY-MM-DD]
+  /outcome review <continue|change|stop|inconclusive> <summary>
+  /outcome show
+
+The target and guardrail are preserved as the original prediction. Record dated observations before deciding whether to continue, change, or stop.`
+}
+
+func nextActionHelp() string {
+	return `Next action
+
+  /next set <action> <owner> <YYYY-MM-DD> [reason]
+  /next show
+  /next clear
+
+Only one action is shown for the active feature; setting another replaces it.`
+}
+
+func formatOutcome(measure *db.OutcomeMeasure, observations []db.OutcomeObservation) string {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Outcome measure [%s] — %s\n\n", measure.Status, measure.ID))
+	sb.WriteString(fmt.Sprintf("  Definition: %s\n  User segment: %s\n  Baseline: %s\n  Target: %s\n  Observation period: %s\n  Source: %s\n  Owner: %s\n  Guardrail: %s\n  Review date: %s\n", measure.Definition, measure.UserSegment, measure.Baseline, measure.Target, measure.ObservationPeriod, measure.Source, measure.Owner, measure.Guardrail, measure.ReviewAt.UTC().Format("2006-01-02")))
+	if measure.ReviewSummary.Valid {
+		sb.WriteString("  Review: " + measure.ReviewSummary.String + "\n")
+	}
+	if len(observations) == 0 {
+		sb.WriteString("\n  Observations: none yet\n")
+		return sb.String()
+	}
+	sb.WriteString(fmt.Sprintf("\n  Observations (%d):\n", len(observations)))
+	for _, observation := range observations {
+		sb.WriteString(fmt.Sprintf("    • %s — guardrail: %s (%s)", observation.Value, observation.GuardrailValue, observation.ObservedAt.UTC().Format("2006-01-02")))
+		if observation.Source.Valid {
+			sb.WriteString(" [" + observation.Source.String + "]")
+		}
+		sb.WriteByte('\n')
+	}
+	return sb.String()
+}
+
+func formatNextAction(action *db.NextAction) string {
+	var sb strings.Builder
+	sb.WriteString("Saved next action\n\n")
+	sb.WriteString(fmt.Sprintf("  Action: %s\n  Owner: %s\n  Review date: %s\n", action.Action, action.Owner, action.ReviewAt.UTC().Format("2006-01-02")))
+	if action.Reason.Valid {
+		sb.WriteString("  Why it matters: " + action.Reason.String + "\n")
+	}
+	return sb.String()
+}
+
 func optionalArg(args []string, index int) string {
 	if len(args) > index {
 		return args[index]
@@ -1522,6 +1752,22 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 			delivery = ai.DeliveryContext{
 				EvidenceGap: "No decision brief is recorded; scope and success expectations remain unresolved.",
 				Draft:       draft,
+			}
+		}
+		if artifactType == "spec" || artifactType == "stories" {
+			delivery.Outcome, err = a.store.GetOutcomeMeasure(ctx, f.ID)
+			if err != nil {
+				return &CommandResult{Err: err}
+			}
+			if delivery.Outcome != nil {
+				delivery.Observations, err = a.store.ListOutcomeObservations(ctx, delivery.Outcome.ID)
+				if err != nil {
+					return &CommandResult{Err: err}
+				}
+			}
+			delivery.NextAction, err = a.store.GetNextAction(ctx, f.ID)
+			if err != nil {
+				return &CommandResult{Err: err}
 			}
 		}
 	}
@@ -2256,6 +2502,9 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
                                   Plan and review feature research
   /decision <create|option|choose|link|show|history>
                                   Compare alternatives and record scope
+  /outcome <plan|observe|review|show>
+                                  Define and review feature outcomes
+  /next <set|show|clear>          Save the next consequential action
   /provider [<name>]              Switch AI provider
   /model [list|<name>]            Show, list, or switch models
   /session <start|list|recap|checkpoint|resume|delete|history|reset>

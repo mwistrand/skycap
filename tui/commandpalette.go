@@ -345,6 +345,25 @@ func defaultCommandRegistry() []CommandEntry {
 			},
 		},
 		{
+			Name:        "outcome",
+			Description: "Define and review feature outcomes",
+			Subcommands: []CommandEntry{
+				{Name: "plan", Description: "Define target and guardrail"},
+				{Name: "observe", Description: "Record a measurement"},
+				{Name: "review", Description: "Review observed results"},
+				{Name: "show", Description: "Show the outcome"},
+			},
+		},
+		{
+			Name:        "next",
+			Description: "Save the next consequential action",
+			Subcommands: []CommandEntry{
+				{Name: "set", Description: "Save the next action"},
+				{Name: "show", Description: "Show the next action"},
+				{Name: "clear", Description: "Clear the next action"},
+			},
+		},
+		{
 			Name:        "model",
 			Description: "Show, list, or switch models",
 			Subcommands: []CommandEntry{

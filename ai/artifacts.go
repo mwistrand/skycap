@@ -286,6 +286,9 @@ type DeliveryContext struct {
 	Alternatives []db.DecisionAlternative
 	Evidence     []DecisionEvidence
 	EvidenceGap  string
+	Outcome      *db.OutcomeMeasure
+	Observations []db.OutcomeObservation
+	NextAction   *db.NextAction
 	Draft        bool
 }
 
@@ -360,6 +363,29 @@ func formatDeliveryContext(delivery DeliveryContext) string {
 	}
 	if delivery.EvidenceGap != "" {
 		sb.WriteString("Evidence gap: " + delivery.EvidenceGap + "\n")
+	}
+
+	if delivery.Outcome == nil {
+		sb.WriteString("Outcome measure: none recorded; the result cannot yet be evaluated.\n")
+	} else {
+		outcome := delivery.Outcome
+		fmt.Fprintf(&sb, "Outcome measure [%s]: %s; segment: %s; baseline: %s; target: %s; observation period: %s; source: %s; owner: %s; guardrail: %s; review date: %s\n", outcome.Status, outcome.Definition, outcome.UserSegment, outcome.Baseline, outcome.Target, outcome.ObservationPeriod, outcome.Source, outcome.Owner, outcome.Guardrail, outcome.ReviewAt.UTC().Format("2006-01-02"))
+		if len(delivery.Observations) == 0 {
+			sb.WriteString("Outcome observations: none recorded yet.\n")
+		} else {
+			sb.WriteString("Outcome observations:\n")
+			for _, observation := range delivery.Observations {
+				fmt.Fprintf(&sb, "- %s; guardrail: %s; observed: %s; source: %s\n", observation.Value, observation.GuardrailValue, observation.ObservedAt.UTC().Format("2006-01-02"), nullString(observation.Source))
+			}
+		}
+		if outcome.ReviewSummary.Valid {
+			sb.WriteString("Outcome review: " + outcome.ReviewSummary.String + "\n")
+		}
+	}
+	if delivery.NextAction == nil {
+		sb.WriteString("Next action: none saved.\n")
+	} else {
+		fmt.Fprintf(&sb, "Next action: %s; owner: %s; review date: %s; reason: %s\n", delivery.NextAction.Action, delivery.NextAction.Owner, delivery.NextAction.ReviewAt.UTC().Format("2006-01-02"), nullString(delivery.NextAction.Reason))
 	}
 
 	return sb.String()

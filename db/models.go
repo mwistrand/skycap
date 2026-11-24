@@ -189,3 +189,48 @@ type DecisionAlternative struct {
 	Selected     bool
 	CreatedAt    time.Time
 }
+
+// OutcomeMeasure preserves the expected result and the guardrail for one feature.
+type OutcomeMeasure struct {
+	ID                string
+	ProductID         string
+	FeatureID         string
+	Definition        string
+	UserSegment       string
+	Baseline          string
+	Target            string
+	ObservationPeriod string
+	Source            string
+	Owner             string
+	Guardrail         string
+	ReviewAt          time.Time
+	Status            string
+	ReviewSummary     sql.NullString
+	ReviewedAt        sql.NullTime
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+// OutcomeObservation is a dated, manually entered measurement.
+type OutcomeObservation struct {
+	ID             string
+	MeasureID      string
+	Value          string
+	GuardrailValue string
+	Source         sql.NullString
+	ObservedAt     time.Time
+	CreatedAt      time.Time
+}
+
+// NextAction is the single saved consequential action for a feature.
+type NextAction struct {
+	ID        string
+	ProductID string
+	FeatureID string
+	Action    string
+	Owner     string
+	ReviewAt  time.Time
+	Reason    sql.NullString
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}

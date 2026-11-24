@@ -70,6 +70,8 @@ skycap version
 | `/feature <new\|open\|list\|info>` | Manage features within a product |
 | `/evidence <paste\|file\|url\|...>` | Import and review sourced evidence |
 | `/research <plan\|observe\|review\|history\|show>` | Plan and review feature research |
+| `/outcome <plan\|observe\|review\|show>` | Define and review feature outcomes |
+| `/next <set\|show\|clear>` | Save the next consequential action |
 | `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
@@ -90,6 +92,10 @@ Stage pasted notes or a selected Markdown/text file with `/evidence paste <notes
 ### Research loop
 
 Start a feature research plan before intake is complete with `/research plan`. Save the method, participant fit, procedure, observable prediction, and decision rule before recording results. Use `/research observe`, `/research review`, `/research history`, and `/research show <plan-id>`; an inconclusive review remains unresolved but allows a follow-up activity. Interview guidance emphasizes recent behavior, workarounds, switching barriers, and avoiding leading questions.
+
+### Outcome loop
+
+Define one feature outcome with `/outcome plan`, including its user segment, baseline, target, observation window, source, owner, and a guardrail. Enter dated manual measurements with `/outcome observe`, then record whether to continue, change, stop, or keep learning with `/outcome review`. Use `/next set` to save the one consequential action, owner, reason, and review date shown when you return.
 
 ### AI-guided intake
 

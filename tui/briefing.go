@@ -25,11 +25,15 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 
 	var feature *db.Feature
 	var featureID *string
+	var outcome *db.OutcomeMeasure
+	var nextAction *db.NextAction
 	if appCtx.FeatureSlug != "" {
 		f, _ := store.GetFeature(ctx, p.ID, appCtx.FeatureSlug)
 		if f != nil {
 			feature = f
 			featureID = &f.ID
+			outcome, _ = store.GetOutcomeMeasure(ctx, f.ID)
+			nextAction, _ = store.GetNextAction(ctx, f.ID)
 		}
 	}
 
@@ -37,7 +41,7 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 	sessions, _ := store.ListSessions(ctx, p.ID, featureID)
 	if len(sessions) == 0 {
 		// Product exists but no sessions — show minimal briefing.
-		return minimalBriefing(p, feature)
+		return minimalBriefing(p, feature, outcome, nextAction)
 	}
 
 	latestSession := sessions[0]
@@ -93,6 +97,19 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 	sb.WriteString("\n  Intake progress:\n")
 	sb.WriteString(formatIntakeProgress(intakeData, isFeature))
 	sb.WriteString("\n")
+	if outcome != nil || nextAction != nil {
+		sb.WriteString("\n  Product loop:\n")
+		if outcome != nil {
+			sb.WriteString(fmt.Sprintf("    ▸ Outcome: %s; review %s", outcome.Status, outcome.ReviewAt.UTC().Format("2006-01-02")))
+			if !outcome.ReviewAt.After(time.Now().UTC()) && outcome.Status == "planned" {
+				sb.WriteString(" — due now")
+			}
+			sb.WriteByte('\n')
+		}
+		if nextAction != nil {
+			sb.WriteString(fmt.Sprintf("    ▸ Next action: %s (%s), review %s\n", nextAction.Action, nextAction.Owner, nextAction.ReviewAt.UTC().Format("2006-01-02")))
+		}
+	}
 
 	// Extended briefing: include all features for gaps > 7 days.
 	if gap > 7*24*time.Hour {
@@ -131,11 +148,20 @@ func noProductBriefing() []ChatMessage {
 }
 
 // minimalBriefing returns a card for a product with no sessions yet.
-func minimalBriefing(p *db.Product, feature *db.Feature) []ChatMessage {
+func minimalBriefing(p *db.Product, feature *db.Feature, outcome *db.OutcomeMeasure, nextAction *db.NextAction) []ChatMessage {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Welcome back — %s\n\n", p.Name))
 	if feature != nil {
 		sb.WriteString(fmt.Sprintf("  Feature: %s\n", feature.Name))
+	}
+	if outcome != nil || nextAction != nil {
+		sb.WriteString("\n  Product loop:\n")
+		if outcome != nil {
+			sb.WriteString(fmt.Sprintf("    ▸ Outcome: %s; review %s\n", outcome.Status, outcome.ReviewAt.UTC().Format("2006-01-02")))
+		}
+		if nextAction != nil {
+			sb.WriteString(fmt.Sprintf("    ▸ Next action: %s (%s)\n", nextAction.Action, nextAction.Owner))
+		}
 	}
 	sb.WriteString("  No sessions yet.\n\n")
 	sb.WriteString("  Get started:\n")
@@ -223,4 +249,3 @@ func buildResumeGapMessage(gap time.Duration) string {
 				"and suggest a concrete next step.", timeAgo(gap))
 	}
 }
-

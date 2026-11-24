@@ -131,13 +131,16 @@ func TestBuildScopedGenerationRequestPreservesDecisionAndEvidenceGaps(t *testing
 		Alternatives: []db.DecisionAlternative{{
 			Name: "CSV export", UserBenefit: "faster", StrategicFit: "fits", Uncertainty: "adoption", Effort: "medium", Dependencies: "permissions", Maintenance: "formatting", Selected: true,
 		}},
-		Evidence:    []DecisionEvidence{{Finding: db.EvidenceFinding{ID: "finding-1", Kind: "observation", Text: "A user runs a script every Friday.", PassageID: sql.NullString{String: "passage-1", Valid: true}}, Relation: "supports", SourceReference: "interview.md"}},
-		EvidenceGap: "One linked finding still needs review.",
+		Evidence:     []DecisionEvidence{{Finding: db.EvidenceFinding{ID: "finding-1", Kind: "observation", Text: "A user runs a script every Friday.", PassageID: sql.NullString{String: "passage-1", Valid: true}}, Relation: "supports", SourceReference: "interview.md"}},
+		EvidenceGap:  "One linked finding still needs review.",
+		Outcome:      &db.OutcomeMeasure{Status: "planned", Definition: "weekly export completion", UserSegment: "weekly exporters", Baseline: "one script", Target: "80 percent", ObservationPeriod: "four weeks", Source: "analytics", Owner: "team lead", Guardrail: "failed exports below 5 percent", ReviewAt: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)},
+		Observations: []db.OutcomeObservation{{Value: "62 percent", GuardrailValue: "3 percent", Source: sql.NullString{String: "analytics", Valid: true}, ObservedAt: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)}},
+		NextAction:   &db.NextAction{Action: "Run three more export tasks", Owner: "team lead", ReviewAt: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), Reason: sql.NullString{String: "Resolve the short window", Valid: true}},
 	})
 	if err != nil {
 		t.Fatalf("BuildScopedGenerationRequest: %v", err)
 	}
-	for _, want := range []string{"CSV export", "One complete download journey", "Scheduling", "finding-1", "interview.md", "passage-1", "One linked finding still needs review", "learning prototype", "Explicit exclusions"} {
+	for _, want := range []string{"CSV export", "One complete download journey", "Scheduling", "finding-1", "interview.md", "passage-1", "One linked finding still needs review", "weekly export completion", "62 percent", "Run three more export tasks", "learning prototype", "Explicit exclusions"} {
 		if !strings.Contains(request.System, want) {
 			t.Errorf("scoped prompt missing %q", want)
 		}
