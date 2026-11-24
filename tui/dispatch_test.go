@@ -3,10 +3,12 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mwistrand/skycap/ai"
 	"github.com/mwistrand/skycap/config"
@@ -1258,6 +1260,78 @@ func TestSessionRecapByIndex(t *testing.T) {
 	content := result.ChatMessages[0].Content
 	if !strings.Contains(content, "First session summary") {
 		t.Errorf("expected first session summary, got: %s", content)
+	}
+}
+
+func TestSessionRecapUsesSelectedFeatureContext(t *testing.T) {
+	app := newTestApp(t)
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exportFeature, _ := app.store.CreateFeature(ctx(), p.ID, "export", "Export", "")
+	authFeature, _ := app.store.CreateFeature(ctx(), p.ID, "auth", "Auth", "")
+	app.ctx.ProductSlug = "demo"
+	app.ctx.FeatureSlug = authFeature.Slug
+	if _, err := app.store.SetNextAction(ctx(), p.ID, exportFeature.ID, "Interview exporters", "team lead", time.Now().Add(time.Hour), "Test export demand"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.SetNextAction(ctx(), p.ID, authFeature.ID, "Check SSO errors", "team lead", time.Now().Add(time.Hour), "Verify login flow"); err != nil {
+		t.Fatal(err)
+	}
+	exportID := exportFeature.ID
+	exportSession, _ := app.store.CreateSession(ctx(), p.ID, &exportID, "research")
+	exportMessages, _ := json.Marshal([]map[string]string{{"role": "user", "content": "export"}})
+	exportCheckpoint, _ := app.store.SaveCheckpoint(ctx(), exportSession.ID, "", exportMessages)
+	app.store.UpdateCheckpointSummary(ctx(), exportCheckpoint.ID, "Export session summary.")
+	authID := authFeature.ID
+	authSession, _ := app.store.CreateSession(ctx(), p.ID, &authID, "intake")
+	authMessages, _ := json.Marshal([]map[string]string{{"role": "user", "content": "auth"}})
+	authCheckpoint, _ := app.store.SaveCheckpoint(ctx(), authSession.ID, "", authMessages)
+	app.store.UpdateCheckpointSummary(ctx(), authCheckpoint.ID, "Auth session summary.")
+
+	summaries, err := app.store.ListSessionsWithSummary(ctx(), p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exportIndex := 0
+	for i, summary := range summaries {
+		if summary.FeatureID.Valid && summary.FeatureID.String == exportFeature.ID {
+			exportIndex = i + 1
+		}
+	}
+	if exportIndex == 0 {
+		t.Fatal("export session was not listed")
+	}
+	result, _ := app.tryDispatchCommand(fmt.Sprintf("/session recap %d", exportIndex))
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	content := result.ChatMessages[0].Content
+	if !strings.Contains(content, "Interview exporters") || strings.Contains(content, "Check SSO errors") {
+		t.Fatalf("recap context = %s", content)
+	}
+
+	// Repeat through the asynchronous path, which must carry the same session identity.
+	asyncSession, _ := app.store.CreateSession(ctx(), p.ID, &exportID, "research")
+	asyncMessages, _ := json.Marshal([]map[string]string{{"role": "user", "content": "async export"}})
+	app.store.SaveCheckpoint(ctx(), asyncSession.ID, "", asyncMessages)
+	summaries, _ = app.store.ListSessionsWithSummary(ctx(), p.ID)
+	asyncIndex := 0
+	for i, summary := range summaries {
+		if summary.ID == asyncSession.ID {
+			asyncIndex = i + 1
+		}
+	}
+	app.aiClient = stubProvider{}
+	app.activeModel = "test-model"
+	result, _ = app.tryDispatchCommand(fmt.Sprintf("/session recap %d", asyncIndex))
+	if result.Err != nil || result.Cmd == nil {
+		t.Fatalf("async recap result = %+v, err = %v", result, result.Err)
+	}
+	msg, ok := result.Cmd().(RecapLoadedMsg)
+	if !ok || msg.FeatureID != exportFeature.ID {
+		t.Fatalf("recap message = %+v, ok = %v", msg, ok)
 	}
 }
 

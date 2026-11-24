@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/url"
 	"os"
@@ -197,6 +198,22 @@ func (a *App) handleOutcomeCmd(ctx context.Context, args []string) *CommandResul
 			return &CommandResult{Err: err}
 		}
 		return sysMsg(formatOutcome(measure, nil))
+
+	case "baseline":
+		if len(args) < 2 {
+			return &CommandResult{Err: fmt.Errorf("usage: /outcome baseline <value>")}
+		}
+		measure, err := a.store.GetOutcomeMeasure(ctx, *featureID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		if measure == nil {
+			return &CommandResult{Err: fmt.Errorf("no outcome measure — use /outcome plan first")}
+		}
+		if err := a.store.SetOutcomeBaseline(ctx, measure.ID, strings.Join(args[1:], " ")); err != nil {
+			return &CommandResult{Err: err}
+		}
+		return sysMsg("Recorded the outcome baseline. The original target and review remain unchanged.")
 
 	case "observe":
 		if len(args) < 4 || len(args) > 5 {
@@ -863,12 +880,21 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 		}
 		if activeOutcome != nil {
 			sb.WriteString(fmt.Sprintf("\n  Outcome: %s — review %s\n", activeOutcome.Status, activeOutcome.ReviewAt.UTC().Format("2006-01-02")))
+			if strings.TrimSpace(activeOutcome.Baseline) == "" {
+				sb.WriteString(fmt.Sprintf("  Outcome baseline missing; measure it with owner %s.\n", activeOutcome.Owner))
+			}
 			if activeOutcome.Status == "planned" && !activeOutcome.ReviewAt.After(time.Now().UTC()) {
 				sb.WriteString("  Outcome review is due.\n")
 			}
 		}
 		if activeNextAction != nil {
 			sb.WriteString(fmt.Sprintf("  Next action: %s (%s, review %s)\n", activeNextAction.Action, activeNextAction.Owner, activeNextAction.ReviewAt.UTC().Format("2006-01-02")))
+			if !activeNextAction.ReviewAt.After(time.Now().UTC()) {
+				sb.WriteString("  Next action review is due.\n")
+			}
+			if activeNextAction.Reason.Valid {
+				sb.WriteString("  Why it matters: " + activeNextAction.Reason.String + "\n")
+			}
 		}
 		if activeLaunch != nil {
 			sb.WriteString(fmt.Sprintf("  Launch: %s — follow-up %s\n", activeLaunch.Status, activeLaunch.FollowUpAt.UTC().Format("2006-01-02")))
@@ -890,6 +916,8 @@ func (a *App) handleStatusCmd(ctx context.Context) *CommandResult {
 			suggestion = "Share the decision rationale → /generate decision-brief"
 		case activeOutcome == nil:
 			suggestion = "Define the outcome to measure → /outcome plan ..."
+		case strings.TrimSpace(activeOutcome.Baseline) == "":
+			suggestion = fmt.Sprintf("Measure the missing baseline → /outcome show (owner: %s)", activeOutcome.Owner)
 		case !activeOutcome.ReviewAt.After(time.Now().UTC()) && activeOutcome.Status == "planned":
 			suggestion = "Review the observed outcome → /outcome show"
 		case activeNextAction == nil:
@@ -1632,6 +1660,7 @@ func outcomeHelp() string {
 	return `Outcome loop
 
   /outcome plan <definition> <user-segment> <baseline> <target> <observation-period> <source> <owner> <guardrail> <YYYY-MM-DD>
+  /outcome baseline <value>
   /outcome observe <outcome-value> <guardrail-value> <source> [YYYY-MM-DD]
   /outcome review <continue|change|stop|inconclusive> <summary>
   /outcome show
@@ -1748,6 +1777,9 @@ func formatOutcome(measure *db.OutcomeMeasure, observations []db.OutcomeObservat
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Outcome measure [%s] — %s\n\n", measure.Status, measure.ID))
 	sb.WriteString(fmt.Sprintf("  Definition: %s\n  User segment: %s\n  Baseline: %s\n  Target: %s\n  Observation period: %s\n  Source: %s\n  Owner: %s\n  Guardrail: %s\n  Review date: %s\n", measure.Definition, measure.UserSegment, measure.Baseline, measure.Target, measure.ObservationPeriod, measure.Source, measure.Owner, measure.Guardrail, measure.ReviewAt.UTC().Format("2006-01-02")))
+	if strings.TrimSpace(measure.Baseline) == "" {
+		sb.WriteString("  Measurement task: record the baseline before interpreting the result.\n")
+	}
 	if measure.ReviewSummary.Valid {
 		sb.WriteString("  Review: " + measure.ReviewSummary.String + "\n")
 	}
@@ -1873,7 +1905,7 @@ func (a *App) handleExportCmd(ctx context.Context, args []string) *CommandResult
 		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
 	}
 	if len(args) == 0 {
-		return &CommandResult{Err: fmt.Errorf("usage: /export <jira|markdown> [path]")}
+		return &CommandResult{Err: fmt.Errorf("usage: /export <jira|markdown|brief> [path]")}
 	}
 
 	switch args[0] {
@@ -1885,6 +1917,12 @@ func (a *App) handleExportCmd(ctx context.Context, args []string) *CommandResult
 			path = args[1]
 		}
 		return a.handleExportMarkdown(ctx, path)
+	case "brief":
+		path := "."
+		if len(args) > 1 {
+			path = args[1]
+		}
+		return a.handleExportDecisionBrief(ctx, path)
 	default:
 		return &CommandResult{Err: fmt.Errorf("unknown export target: %s", args[0])}
 	}
@@ -2078,6 +2116,165 @@ func (a *App) handleExportMarkdown(ctx context.Context, targetPath string) *Comm
 		summary += fmt.Sprintf("\nSkipped %d external reference(s): %s", len(skipped), strings.Join(skipped, ", "))
 	}
 	return sysMsg(summary)
+}
+
+// handleExportDecisionBrief writes a small, deterministic context export so a
+// teammate can inspect the decision without depending on an AI provider.
+func (a *App) handleExportDecisionBrief(ctx context.Context, targetPath string) *CommandResult {
+	if a.ctx.FeatureSlug == "" {
+		return &CommandResult{Err: fmt.Errorf("/export brief requires an active feature")}
+	}
+	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
+	if err != nil || p == nil {
+		return &CommandResult{Err: fmt.Errorf("product %q not found", a.ctx.ProductSlug)}
+	}
+	f, err := a.store.GetFeature(ctx, p.ID, a.ctx.FeatureSlug)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if f == nil {
+		return &CommandResult{Err: fmt.Errorf("feature %q not found", a.ctx.FeatureSlug)}
+	}
+	decision, err := a.store.GetLatestDecisionBrief(ctx, f.ID)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if decision == nil {
+		return &CommandResult{Err: fmt.Errorf("no decision brief yet — run /decision create first")}
+	}
+	alternatives, err := a.store.ListDecisionAlternatives(ctx, decision.ID)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	findings, err := a.listDecisionFindings(ctx, p.ID, &f.ID)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	sources, err := a.listDecisionSources(ctx, p.ID, &f.ID)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	links, err := a.store.ListEvidenceLinksForTarget(ctx, "decision", decision.ID)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	linked := decisionFindingLinks(links, findings, sources)
+	outcome, err := a.store.GetOutcomeMeasure(ctx, f.ID)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	var observations []db.OutcomeObservation
+	if outcome != nil {
+		observations, err = a.store.ListOutcomeObservations(ctx, outcome.ID)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+	}
+	nextAction, err := a.store.GetNextAction(ctx, f.ID)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+
+	content := formatDecisionBriefMarkdown(p, f, decision, alternatives, linked, outcome, observations, nextAction, a.store, ctx)
+	if _, err := WriteArtifact(targetPath, "decision-brief.md", content); err != nil {
+		return &CommandResult{Err: fmt.Errorf("write decision brief: %w", err)}
+	}
+	return sysMsg(fmt.Sprintf("Exported compact decision brief to %s", filepath.Join(targetPath, "decision-brief.md")))
+}
+
+func formatDecisionBriefMarkdown(p *db.Product, f *db.Feature, decision *db.DecisionBrief, alternatives []db.DecisionAlternative, linked []decisionFindingLink, outcome *db.OutcomeMeasure, observations []db.OutcomeObservation, nextAction *db.NextAction, store db.Store, ctx context.Context) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "# Decision brief: %s\n\nProduct: %s\nFeature: %s\nStatus: %s\nOwner: %s\n\n", f.Name, p.Name, f.Name, decision.Status, decision.DecisionOwner)
+	fmt.Fprintf(&sb, "## Desired outcome\n\n%s\n\n## User problem\n\n%s\n\n", decision.DesiredOutcome, decision.UserProblem)
+	sb.WriteString("## Scope\n\n")
+	fmt.Fprintf(&sb, "- In: %s\n- Out: %s\n- Chosen option: %s\n- Rationale: %s\n- What would change it: %s\n\n", decisionValue(decision.ScopeIn), decisionValue(decision.ScopeOut), decisionValue(decision.ChosenOption), decisionValue(decision.Rationale), decisionValue(decision.ChangeCondition))
+
+	sb.WriteString("## Alternatives\n\n")
+	if len(alternatives) == 0 {
+		sb.WriteString("- None recorded.\n\n")
+	} else {
+		for _, alternative := range alternatives {
+			chosen := ""
+			if alternative.Selected {
+				chosen = " (chosen)"
+			}
+			fmt.Fprintf(&sb, "- **%s**%s — benefit: %s; fit: %s; uncertainty: %s; effort: %s; dependencies: %s; maintenance: %s\n", alternative.Name, chosen, alternative.UserBenefit, alternative.StrategicFit, alternative.Uncertainty, alternative.Effort, alternative.Dependencies, alternative.Maintenance)
+		}
+		sb.WriteByte('\n')
+	}
+
+	sb.WriteString("## Evidence\n\n")
+	if len(linked) == 0 {
+		sb.WriteString("No evidence is linked to this decision.\n\n")
+	} else {
+		for _, link := range linked {
+			state := "needs review"
+			if link.Finding.Accepted {
+				state = "accepted"
+			}
+			passageID := "(none)"
+			if link.Finding.PassageID.Valid {
+				passageID = link.Finding.PassageID.String
+			}
+			fmt.Fprintf(&sb, "- [%s] %s (%s) from `%s`, passage `%s`: %s\n", state, link.Relation, link.Finding.Kind, link.SourceReference, passageID, link.Finding.Text)
+			if link.Finding.PassageID.Valid {
+				passages, passageErr := store.ListEvidencePassages(ctx, link.Finding.SourceID)
+				if passageErr == nil {
+					for _, passage := range passages {
+						if passage.ID == link.Finding.PassageID.String {
+							fmt.Fprintf(&sb, "  > %s\n", strings.ReplaceAll(passage.Text, "\n", "\n  > "))
+							break
+						}
+					}
+				}
+			}
+		}
+		sb.WriteByte('\n')
+	}
+
+	sb.WriteString("## Unknowns\n\n")
+	if gap := decisionEvidenceGap(linked); gap != "" {
+		fmt.Fprintf(&sb, "- %s\n", gap)
+	}
+	if decision.ReviewAt.Valid {
+		fmt.Fprintf(&sb, "- Decision review: %s\n", decision.ReviewAt.Time.UTC().Format("2006-01-02"))
+	} else {
+		sb.WriteString("- No decision review date is scheduled.\n")
+	}
+	sb.WriteByte('\n')
+
+	if outcome != nil {
+		fmt.Fprintf(&sb, "## Outcome\n\n- Definition: %s\n- Segment: %s\n- Baseline: %s\n- Target: %s\n- Guardrail: %s\n- Review: %s\n", outcome.Definition, outcome.UserSegment, outcome.Baseline, outcome.Target, outcome.Guardrail, outcome.ReviewAt.UTC().Format("2006-01-02"))
+		fmt.Fprintf(&sb, "- Result: %s\n", outcome.Status)
+		if outcome.ReviewSummary.Valid {
+			fmt.Fprintf(&sb, "- Review rationale: %s\n", outcome.ReviewSummary.String)
+		}
+		if strings.TrimSpace(outcome.Baseline) == "" {
+			fmt.Fprintf(&sb, "- Measurement task: record the baseline; owner: %s\n", outcome.Owner)
+		}
+		for _, observation := range observations {
+			fmt.Fprintf(&sb, "- Observation (%s): %s; guardrail: %s\n", observation.ObservedAt.UTC().Format("2006-01-02"), observation.Value, observation.GuardrailValue)
+		}
+		sb.WriteByte('\n')
+	}
+
+	sb.WriteString("## Next action\n\n")
+	if nextAction == nil {
+		sb.WriteString("No next action is saved.\n")
+	} else {
+		fmt.Fprintf(&sb, "- %s\n- Owner: %s\n- Review: %s\n", nextAction.Action, nextAction.Owner, nextAction.ReviewAt.UTC().Format("2006-01-02"))
+		if nextAction.Reason.Valid {
+			fmt.Fprintf(&sb, "- Why it matters: %s\n", nextAction.Reason.String)
+		}
+	}
+	return sb.String()
+}
+
+func decisionValue(value sql.NullString) string {
+	if value.Valid {
+		return value.String
+	}
+	return "(not recorded)"
 }
 
 func normalizeRegisteredArtifactPath(basePath, path string) string {
@@ -2568,6 +2765,8 @@ func (a *App) handleSessionDelete(ctx context.Context, args []string, p *db.Prod
 type RecapLoadedMsg struct {
 	Summary      string
 	CheckpointID string
+	ProductID    string
+	FeatureID    string
 	Err          error
 }
 
@@ -2631,6 +2830,11 @@ func (a *App) handleSessionRecap(ctx context.Context, args []string, p *db.Produ
 	model := a.activeModel
 	messages := cp.Messages
 	cpID := cp.ID
+	productID := targetSession.ProductID
+	featureID := ""
+	if targetSession.FeatureID.Valid {
+		featureID = targetSession.FeatureID.String
+	}
 	bgCtx := a.bgCtx
 
 	cmd := func() tea.Msg {
@@ -2657,7 +2861,7 @@ func (a *App) handleSessionRecap(ctx context.Context, args []string, p *db.Produ
 		}
 
 		result, err := client.Complete(bgCtx, req)
-		return RecapLoadedMsg{Summary: result, CheckpointID: cpID, Err: err}
+		return RecapLoadedMsg{Summary: result, CheckpointID: cpID, ProductID: productID, FeatureID: featureID, Err: err}
 	}
 
 	return &CommandResult{
@@ -2675,6 +2879,11 @@ func (a *App) formatRecapResult(summary string, session *db.Session) *CommandRes
 		timeAgo(time.Since(session.StartedAt)),
 		timeAgo(time.Since(session.LastActive))))
 	sb.WriteString("  " + strings.ReplaceAll(strings.TrimSpace(summary), "\n", "\n  "))
+	featureID := ""
+	if session.FeatureID.Valid {
+		featureID = session.FeatureID.String
+	}
+	sb.WriteString(a.savedLoopContext(context.Background(), session.ProductID, featureID))
 	sb.WriteString("\n\n  Pick up here → /session resume")
 	return sysMsg(sb.String())
 }
@@ -2960,7 +3169,7 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
                                   Plan and review feature research
   /decision <create|option|choose|link|show|history>
                                   Compare alternatives and record scope
-  /outcome <plan|observe|review|show>
+  /outcome <plan|baseline|observe|review|show>
                                   Define and review feature outcomes
   /next <set|show|clear>          Save the next consequential action
   /roadmap <context|add|move|remove|show>
@@ -2975,7 +3184,7 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
   /session <start|list|recap|checkpoint|resume|delete|history|reset>
   /reset [product] [feature]      Delete data (requires confirm)
   /generate <prd|competitive|glossary|spec|stories|decision-brief|deep-dive>
-  /export <jira|markdown>
+	 /export <jira|markdown|brief> [path]
   /init <name>                    Link directory to a product (creates if needed)
   /status                         Show current context
   /clear                          Clear chat

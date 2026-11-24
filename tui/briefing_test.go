@@ -83,6 +83,33 @@ func TestBuildStartupBriefing_NoSessionsWithFeature(t *testing.T) {
 	}
 }
 
+func TestBuildStartupBriefing_NoSessionShowsOutcomeTasks(t *testing.T) {
+	app := newTestApp(t)
+	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := app.store.CreateFeature(ctx(), p.ID, "export", "Export", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().UTC().Add(-time.Hour)
+	if _, err := app.store.CreateOutcomeMeasure(ctx(), p.ID, f.ID, "weekly completion", "exporters", "", "80%", "four weeks", "analytics", "team lead", "failed exports below 5%", past); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.SetNextAction(ctx(), p.ID, f.ID, "Measure the baseline", "team lead", past, "The baseline is still unknown"); err != nil {
+		t.Fatal(err)
+	}
+
+	msgs := buildStartupBriefing(ctx(), app.store, &config.AppContext{ProductSlug: p.Slug, FeatureSlug: f.Slug})
+	content := msgs[0].Content
+	for _, want := range []string{"baseline missing (owner: team lead)", "Next action: Measure the baseline", "due now"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("briefing missing %q: %s", want, content)
+		}
+	}
+}
+
 func TestBuildStartupBriefing_WithSession(t *testing.T) {
 	app := newTestApp(t)
 	p, err := app.store.CreateProduct(ctx(), "demo", "Demo", "")

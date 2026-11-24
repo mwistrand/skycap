@@ -137,6 +137,8 @@ type Store interface {
 	CreateOutcomeMeasure(ctx context.Context, productID, featureID, definition, userSegment, baseline, target, observationPeriod, source, owner, guardrail string, reviewAt time.Time) (*OutcomeMeasure, error)
 	// GetOutcomeMeasure returns the measure for a feature, or nil if none exists.
 	GetOutcomeMeasure(ctx context.Context, featureID string) (*OutcomeMeasure, error)
+	// SetOutcomeBaseline fills an initially unknown baseline without changing the target.
+	SetOutcomeBaseline(ctx context.Context, measureID, baseline string) error
 	// ListOutcomeObservations returns manual measurements in observation order.
 	ListOutcomeObservations(ctx context.Context, measureID string) ([]OutcomeObservation, error)
 	// RecordOutcomeObservation appends a dated manual measurement.

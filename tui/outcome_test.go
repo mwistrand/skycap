@@ -53,3 +53,25 @@ func TestOutcomeAndNextCommands(t *testing.T) {
 		t.Fatalf("startup briefing = %+v", briefing)
 	}
 }
+
+func TestOutcomeMissingBaselineShowsMeasurementTask(t *testing.T) {
+	app := newTestApp(t)
+	setupOutcomeFeature(t, app)
+	result, _ := app.tryDispatchCommand(`/outcome plan "weekly export completion" "weekly exporters" "" "80 percent" "four weeks" "analytics" "team lead" "failed exports below 5 percent" 2026-12-15`)
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if len(result.ChatMessages) == 0 || !strings.Contains(result.ChatMessages[0].Content, "Measurement task: record the baseline") {
+		t.Fatalf("missing baseline output = %+v", result.ChatMessages)
+	}
+	result, _ = app.tryDispatchCommand(`/outcome baseline "12 percent before release"`)
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	p, _ := app.store.GetProduct(ctx(), "app")
+	f, _ := app.store.GetFeature(ctx(), p.ID, "export")
+	measure, err := app.store.GetOutcomeMeasure(ctx(), f.ID)
+	if err != nil || measure.Baseline != "12 percent before release" {
+		t.Fatalf("baseline = %+v, err = %v", measure, err)
+	}
+}

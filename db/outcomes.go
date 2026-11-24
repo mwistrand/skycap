@@ -20,7 +20,7 @@ var outcomeStatuses = map[string]bool{
 
 // CreateOutcomeMeasure records the original prediction before implementation.
 func (s *SQLiteStore) CreateOutcomeMeasure(ctx context.Context, productID, featureID, definition, userSegment, baseline, target, observationPeriod, source, owner, guardrail string, reviewAt time.Time) (*OutcomeMeasure, error) {
-	for _, value := range []string{definition, userSegment, baseline, target, observationPeriod, source, owner, guardrail} {
+	for _, value := range []string{definition, userSegment, target, observationPeriod, source, owner, guardrail} {
 		if strings.TrimSpace(value) == "" {
 			return nil, errors.New("create outcome measure: all measure fields are required")
 		}
@@ -68,6 +68,28 @@ func (s *SQLiteStore) GetOutcomeMeasure(ctx context.Context, featureID string) (
 		return nil, fmt.Errorf("get outcome measure: %w", err)
 	}
 	return measure, nil
+}
+
+// SetOutcomeBaseline fills a baseline that was intentionally left unknown.
+// The target and the original review result remain unchanged.
+func (s *SQLiteStore) SetOutcomeBaseline(ctx context.Context, measureID, baseline string) error {
+	if strings.TrimSpace(baseline) == "" {
+		return errors.New("set outcome baseline: baseline is required")
+	}
+	var current string
+	if err := s.db.QueryRowContext(ctx, `SELECT baseline FROM outcome_measures WHERE id = ?`, measureID).Scan(&current); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("set outcome baseline: measure %q not found", measureID)
+		}
+		return fmt.Errorf("set outcome baseline: find measure: %w", err)
+	}
+	if strings.TrimSpace(current) != "" {
+		return errors.New("set outcome baseline: baseline is already recorded")
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE outcome_measures SET baseline = ?, updated_at = ? WHERE id = ?`, baseline, time.Now().UTC(), measureID); err != nil {
+		return fmt.Errorf("set outcome baseline: %w", err)
+	}
+	return nil
 }
 
 func (s *SQLiteStore) ListOutcomeObservations(ctx context.Context, measureID string) ([]OutcomeObservation, error) {

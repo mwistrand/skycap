@@ -349,6 +349,7 @@ func defaultCommandRegistry() []CommandEntry {
 			Description: "Define and review feature outcomes",
 			Subcommands: []CommandEntry{
 				{Name: "plan", Description: "Define target and guardrail"},
+				{Name: "baseline", Description: "Record a missing baseline"},
 				{Name: "observe", Description: "Record a measurement"},
 				{Name: "review", Description: "Review observed results"},
 				{Name: "show", Description: "Show the outcome"},
@@ -453,6 +454,7 @@ func defaultCommandRegistry() []CommandEntry {
 			Subcommands: []CommandEntry{
 				{Name: "jira", Description: "Push stories to Jira"},
 				{Name: "markdown", Description: "Copy artifacts to directory"},
+				{Name: "brief", Description: "Export compact decision context"},
 			},
 		},
 		{

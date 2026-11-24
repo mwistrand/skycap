@@ -84,3 +84,26 @@ func TestOutcomeReviewRequiresObservation(t *testing.T) {
 		t.Fatal("expected review without observation to fail")
 	}
 }
+
+func TestOutcomeAllowsMissingBaseline(t *testing.T) {
+	store := newTestStore(t)
+	p, _ := store.CreateProduct(t.Context(), "app", "App", "")
+	f, _ := store.CreateFeature(t.Context(), p.ID, "export", "Export", "")
+	measure, err := store.CreateOutcomeMeasure(t.Context(), p.ID, f.ID, "weekly completion", "exporters", "", "80%", "four weeks", "analytics", "team lead", "failed exports below 5%", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if measure.Baseline != "" {
+		t.Fatalf("baseline = %q, want missing baseline preserved", measure.Baseline)
+	}
+	if err := store.SetOutcomeBaseline(t.Context(), measure.ID, "12% before release"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetOutcomeMeasure(t.Context(), f.ID)
+	if err != nil || got.Baseline != "12% before release" || got.Target != "80%" {
+		t.Fatalf("updated measure = %+v, err = %v", got, err)
+	}
+	if err := store.SetOutcomeBaseline(t.Context(), measure.ID, "another baseline"); err == nil {
+		t.Fatal("expected a recorded baseline to be immutable")
+	}
+}

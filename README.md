@@ -70,7 +70,7 @@ skycap version
 | `/feature <new\|open\|list\|info>` | Manage features within a product |
 | `/evidence <paste\|file\|url\|...>` | Import and review sourced evidence |
 | `/research <plan\|observe\|review\|history\|show>` | Plan and review feature research |
-| `/outcome <plan\|observe\|review\|show>` | Define and review feature outcomes |
+| `/outcome <plan\|baseline\|observe\|review\|show>` | Define and review feature outcomes |
 | `/next <set\|show\|clear>` | Save the next consequential action |
 | `/roadmap <context\|add\|move\|remove\|show>` | Set product direction and priorities |
 | `/launch <create\|draft\|check\|update\|status\|show>` | Review launch readiness and adoption |
@@ -82,7 +82,7 @@ skycap version
 | `/login [open|device|cancel]` | Sign in to ChatGPT, open the browser, or cancel sign-in |
 | `/model [list\|<name>]` | Show, list, or switch models |
 | `/generate <type> [topic]` | Generate an artifact (see below) |
-| `/export <jira\|markdown> [path]` | Export artifacts |
+| `/export <jira\|markdown\|brief> [path]` | Export artifacts or compact decision context |
 | `/clear` | Clear the chat view |
 | `/help` | List available commands |
 | `/exit` | Exit the terminal UI |
@@ -99,7 +99,7 @@ Start a feature research plan before intake is complete with `/research plan`. S
 
 ### Outcome loop
 
-Define one feature outcome with `/outcome plan`, including its user segment, baseline, target, observation window, source, owner, and a guardrail. Enter dated manual measurements with `/outcome observe`, then record whether to continue, change, stop, or keep learning with `/outcome review`. Use `/next set` to save the one consequential action, owner, reason, and review date shown when you return.
+Define one feature outcome with `/outcome plan`, including its user segment, baseline, target, observation window, source, owner, and a guardrail. If the baseline is not known yet, leave it empty and use `/outcome baseline <value>` when measured. Enter dated manual measurements with `/outcome observe`, then record whether to continue, change, stop, or keep learning with `/outcome review`. Use `/next set` to save the one consequential action, owner, reason, and review date shown when you return.
 
 ### AI-guided intake
 

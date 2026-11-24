@@ -113,13 +113,20 @@ func buildStartupBriefing(ctx context.Context, store db.Store, appCtx *config.Ap
 		}
 		if outcome != nil {
 			sb.WriteString(fmt.Sprintf("    ▸ Outcome: %s; review %s", outcome.Status, outcome.ReviewAt.UTC().Format("2006-01-02")))
+			if strings.TrimSpace(outcome.Baseline) == "" {
+				sb.WriteString(fmt.Sprintf(" — baseline missing (owner: %s)", outcome.Owner))
+			}
 			if !outcome.ReviewAt.After(time.Now().UTC()) && outcome.Status == "planned" {
 				sb.WriteString(" — due now")
 			}
 			sb.WriteByte('\n')
 		}
 		if nextAction != nil {
-			sb.WriteString(fmt.Sprintf("    ▸ Next action: %s (%s), review %s\n", nextAction.Action, nextAction.Owner, nextAction.ReviewAt.UTC().Format("2006-01-02")))
+			sb.WriteString(fmt.Sprintf("    ▸ Next action: %s (%s), review %s", nextAction.Action, nextAction.Owner, nextAction.ReviewAt.UTC().Format("2006-01-02")))
+			if !nextAction.ReviewAt.After(time.Now().UTC()) {
+				sb.WriteString(" — due now")
+			}
+			sb.WriteByte('\n')
 		}
 		if launch != nil {
 			sb.WriteString(fmt.Sprintf("    ▸ Launch: %s; review %s", launch.Status, launch.FollowUpAt.UTC().Format("2006-01-02")))
@@ -183,10 +190,21 @@ func minimalBriefing(p *db.Product, feature *db.Feature, roadmap *db.Roadmap, ou
 			sb.WriteString("    ▸ Roadmap saved; review priorities with /roadmap show\n")
 		}
 		if outcome != nil {
-			sb.WriteString(fmt.Sprintf("    ▸ Outcome: %s; review %s\n", outcome.Status, outcome.ReviewAt.UTC().Format("2006-01-02")))
+			sb.WriteString(fmt.Sprintf("    ▸ Outcome: %s; review %s", outcome.Status, outcome.ReviewAt.UTC().Format("2006-01-02")))
+			if strings.TrimSpace(outcome.Baseline) == "" {
+				sb.WriteString(fmt.Sprintf(" — baseline missing (owner: %s)", outcome.Owner))
+			}
+			if !outcome.ReviewAt.After(time.Now().UTC()) && outcome.Status == "planned" {
+				sb.WriteString(" — due now")
+			}
+			sb.WriteByte('\n')
 		}
 		if nextAction != nil {
-			sb.WriteString(fmt.Sprintf("    ▸ Next action: %s (%s)\n", nextAction.Action, nextAction.Owner))
+			sb.WriteString(fmt.Sprintf("    ▸ Next action: %s (%s), review %s", nextAction.Action, nextAction.Owner, nextAction.ReviewAt.UTC().Format("2006-01-02")))
+			if !nextAction.ReviewAt.After(time.Now().UTC()) {
+				sb.WriteString(" — due now")
+			}
+			sb.WriteByte('\n')
 		}
 		if launch != nil {
 			sb.WriteString(fmt.Sprintf("    ▸ Launch: %s; review %s\n", launch.Status, launch.FollowUpAt.UTC().Format("2006-01-02")))
@@ -199,6 +217,80 @@ func minimalBriefing(p *db.Product, feature *db.Feature, roadmap *db.Roadmap, ou
 	sb.WriteString("  Get started:\n")
 	sb.WriteString("    ▸ /session start — begin intake conversation\n")
 	return []ChatMessage{{Role: RoleSystem, Content: sb.String()}}
+}
+
+// savedLoopContext keeps recap output useful after the conversation itself is
+// stale: the persisted decision, evidence state, outcome, and next action are
+// the current product context.
+func (a *App) savedLoopContext(ctx context.Context, productID, featureID string) string {
+	if productID == "" || featureID == "" {
+		return ""
+	}
+	features, err := a.store.ListFeatures(ctx, productID)
+	if err != nil {
+		return ""
+	}
+	var f *db.Feature
+	for i := range features {
+		if features[i].ID == featureID {
+			f = &features[i]
+			break
+		}
+	}
+	if f == nil {
+		return ""
+	}
+	decision, _ := a.store.GetLatestDecisionBrief(ctx, f.ID)
+	outcome, _ := a.store.GetOutcomeMeasure(ctx, f.ID)
+	nextAction, _ := a.store.GetNextAction(ctx, f.ID)
+	if decision == nil && outcome == nil && nextAction == nil {
+		return ""
+	}
+
+	var sb strings.Builder
+	sb.WriteString("\n\n  Saved product loop:\n")
+	if decision != nil {
+		fmt.Fprintf(&sb, "    ▸ Decision: %s", decision.Status)
+		if decision.ChosenOption.Valid {
+			fmt.Fprintf(&sb, " — %s", decision.ChosenOption.String)
+		}
+		sb.WriteByte('\n')
+		findings, findingsErr := a.listDecisionFindings(ctx, productID, &f.ID)
+		sources, sourcesErr := a.listDecisionSources(ctx, productID, &f.ID)
+		links, linksErr := a.store.ListEvidenceLinksForTarget(ctx, "decision", decision.ID)
+		if findingsErr == nil && sourcesErr == nil && linksErr == nil {
+			linked := decisionFindingLinks(links, findings, sources)
+			accepted := 0
+			for _, link := range linked {
+				if link.Finding.Accepted {
+					accepted++
+				}
+			}
+			fmt.Fprintf(&sb, "    ▸ Evidence: %d accepted finding(s)", accepted)
+			if gap := decisionEvidenceGap(linked); gap != "" {
+				fmt.Fprintf(&sb, "; %s", gap)
+			}
+			sb.WriteByte('\n')
+		}
+	}
+	if outcome != nil {
+		fmt.Fprintf(&sb, "    ▸ Outcome: %s; review %s", outcome.Status, outcome.ReviewAt.UTC().Format("2006-01-02"))
+		if strings.TrimSpace(outcome.Baseline) == "" {
+			sb.WriteString("; baseline not recorded")
+		}
+		sb.WriteByte('\n')
+	}
+	if nextAction != nil {
+		fmt.Fprintf(&sb, "    ▸ Next action: %s (%s), review %s", nextAction.Action, nextAction.Owner, nextAction.ReviewAt.UTC().Format("2006-01-02"))
+		if !nextAction.ReviewAt.After(time.Now().UTC()) {
+			sb.WriteString(" — due now")
+		}
+		if nextAction.Reason.Valid {
+			fmt.Fprintf(&sb, "; why: %s", nextAction.Reason.String)
+		}
+		sb.WriteByte('\n')
+	}
+	return sb.String()
 }
 
 // extractLastExchange returns the final user and assistant messages from a conversation.

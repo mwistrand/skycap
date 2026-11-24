@@ -262,7 +262,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		a.chatView.AddMessage(ChatMessage{
 			Role:    RoleSystem,
-			Content: "Session recap\n\n  " + strings.ReplaceAll(strings.TrimSpace(msg.Summary), "\n", "\n  ") + "\n\n  Pick up here → /session resume",
+			Content: "Session recap\n\n  " + strings.ReplaceAll(strings.TrimSpace(msg.Summary), "\n", "\n  ") + a.savedLoopContext(a.bgCtx, msg.ProductID, msg.FeatureID) + "\n\n  Pick up here → /session resume",
 		})
 		return a, nil
 
