@@ -177,8 +177,67 @@ func (c *OllamaClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	models := make([]ModelInfo, len(result.Models))
 	for i, m := range result.Models {
 		models[i] = ModelInfo{ID: m.Name, Name: m.Name}
+		if err := c.loadReasoningEfforts(ctx, &models[i]); err != nil {
+			return nil, err
+		}
 	}
 	return models, nil
+}
+
+func (c *OllamaClient) loadReasoningEfforts(ctx context.Context, model *ModelInfo) error {
+	body, err := json.Marshal(map[string]string{"model": model.ID})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", c.baseURL+"/api/show", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("load thinking controls for %s: %w", model.ID, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return parseOllamaError(resp)
+	}
+	var result struct {
+		Thinking struct {
+			Values  []json.RawMessage `json:"values"`
+			Default json.RawMessage   `json:"default"`
+		} `json:"thinking"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return fmt.Errorf("decode thinking controls: %w", err)
+	}
+	if len(result.Thinking.Values) == 1 && string(result.Thinking.Values[0]) == "false" {
+		return nil
+	}
+	toEffort := func(raw json.RawMessage) (string, error) {
+		switch string(raw) {
+		case "true":
+			return "high", nil
+		case "false":
+			return "none", nil
+		case "", "null":
+			return "", nil
+		}
+		var effort string
+		err := json.Unmarshal(raw, &effort)
+		return effort, err
+	}
+	for _, value := range result.Thinking.Values {
+		effort, err := toEffort(value)
+		if err != nil {
+			return fmt.Errorf("decode thinking level: %w", err)
+		}
+		if effort != "" {
+			model.SupportedReasoningEfforts = append(model.SupportedReasoningEfforts, ReasoningEffortOption{Effort: effort})
+		}
+	}
+	model.DefaultReasoningEffort, err = toEffort(result.Thinking.Default)
+	return err
 }
 
 func (c *OllamaClient) setHeaders(req *http.Request) {

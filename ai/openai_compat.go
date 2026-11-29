@@ -7,8 +7,9 @@ type openAIRequest struct {
 	Tools    []openAITool    `json:"tools,omitempty"`
 	Stream   bool            `json:"stream"`
 	// StreamOptions requests usage stats in the stream.
-	StreamOptions *openAIStreamOptions `json:"stream_options,omitempty"`
-	MaxTokens     int                  `json:"max_tokens,omitempty"`
+	StreamOptions   *openAIStreamOptions `json:"stream_options,omitempty"`
+	MaxTokens       int                  `json:"max_tokens,omitempty"`
+	ReasoningEffort string               `json:"reasoning_effort,omitempty"`
 }
 
 type openAIStreamOptions struct {
@@ -60,10 +61,11 @@ func toOpenAICompatRequest(req CompletionRequest, defaultModel string) openAIReq
 	}
 
 	return openAIRequest{
-		Model:     model,
-		Messages:  msgs,
-		Tools:     tools,
-		Stream:    req.Stream,
-		MaxTokens: req.MaxTokens,
+		Model:           model,
+		Messages:        msgs,
+		Tools:           tools,
+		Stream:          req.Stream,
+		MaxTokens:       req.MaxTokens,
+		ReasoningEffort: req.ReasoningEffort,
 	}
 }

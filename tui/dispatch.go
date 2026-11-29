@@ -2828,6 +2828,7 @@ func (a *App) handleSessionRecap(ctx context.Context, args []string, p *db.Produ
 	// app interrupts the upstream Complete instead of dangling on it.
 	client := a.aiClient
 	model := a.activeModel
+	reasoningEffort := a.activeReasoningEffort
 	messages := cp.Messages
 	cpID := cp.ID
 	productID := targetSession.ProductID
@@ -2854,10 +2855,11 @@ func (a *App) handleSessionRecap(ctx context.Context, args []string, p *db.Produ
 		})
 
 		req := ai.CompletionRequest{
-			Model:     model,
-			MaxTokens: 512,
-			System:    recapSystemPrompt,
-			Messages:  reqMsgs,
+			ReasoningEffort: reasoningEffort,
+			Model:           model,
+			MaxTokens:       512,
+			System:          recapSystemPrompt,
+			Messages:        reqMsgs,
 		}
 
 		result, err := client.Complete(bgCtx, req)
@@ -3064,7 +3066,11 @@ func (a *App) handleModelCmd(_ context.Context, args []string) *CommandResult {
 		if model == "" {
 			model = "(none)"
 		}
-		return sysMsg(fmt.Sprintf("Provider: %s\nModel:    %s", provider, model))
+		status := fmt.Sprintf("Provider: %s\nModel:    %s", provider, model)
+		if a.activeReasoningEffort != "" {
+			status += "\nReasoning effort: " + a.activeReasoningEffort
+		}
+		return sysMsg(status)
 	}
 
 	// /model list — fetch models and open the interactive picker.
@@ -3078,6 +3084,7 @@ func (a *App) handleModelCmd(_ context.Context, args []string) *CommandResult {
 	// /model <name> — switch model directly.
 	newModel := args[0]
 	a.activeModel = newModel
+	a.activeReasoningEffort = ""
 	a.contextBar.SetModel(newModel)
 	return sysMsg(fmt.Sprintf("Switched to model: %s", newModel))
 }
@@ -3141,6 +3148,7 @@ func (a *App) handleProviderCmd(_ context.Context, args []string) *CommandResult
 	a.cancelLogin()
 	a.aiClient = client
 	a.activeProvider = name
+	a.activeReasoningEffort = ""
 
 	// Check for a per-provider default model.
 	defaultModel := a.globalCfg.ResolveModelForProvider(name)
@@ -3348,6 +3356,7 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 		if result.StreamRequest.Model == "" {
 			result.StreamRequest.Model = a.activeModel
 		}
+		result.StreamRequest.ReasoningEffort = a.activeReasoningEffort
 
 		a.streaming = true
 		a.streamBuf.Reset()

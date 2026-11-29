@@ -308,6 +308,21 @@ func TestNewOllamaClient_StripsUserinfo(t *testing.T) {
 
 func TestOllamaListModels(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/show" {
+			if r.Method != "POST" {
+				t.Errorf("method = %q, want POST", r.Method)
+			}
+			var req struct{ Model string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			if req.Model == "llama3.2:latest" {
+				json.NewEncoder(w).Encode(map[string]any{"thinking": map[string]any{"values": []bool{false}, "default": false}})
+			} else {
+				json.NewEncoder(w).Encode(map[string]any{"thinking": map[string]any{"values": []string{"low", "medium", "high", "custom"}, "default": "medium"}})
+			}
+			return
+		}
 		if r.Method != "GET" {
 			t.Errorf("method = %q, want GET", r.Method)
 		}
@@ -338,5 +353,11 @@ func TestOllamaListModels(t *testing.T) {
 	}
 	if models[1].ID != "mistral:latest" {
 		t.Errorf("models[1].ID = %q, want mistral:latest", models[1].ID)
+	}
+	if len(models[0].SupportedReasoningEfforts) != 0 {
+		t.Fatal("non-thinking model offers reasoning controls")
+	}
+	if len(models[1].SupportedReasoningEfforts) != 4 || models[1].DefaultReasoningEffort != "medium" || models[1].SupportedReasoningEfforts[3].Effort != "custom" {
+		t.Fatalf("reasoning model = %+v", models[1])
 	}
 }

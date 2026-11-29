@@ -19,7 +19,8 @@ type ModelsLoadedMsg struct {
 
 // ModelSelectedMsg is sent when the user picks a model from the picker.
 type ModelSelectedMsg struct {
-	Model ai.ModelInfo
+	Model           ai.ModelInfo
+	ReasoningEffort string
 }
 
 // ModelPickerDismissedMsg is sent when the user cancels the picker.
@@ -35,13 +36,16 @@ func fetchModelsCmd(ctx context.Context, provider ai.Provider, name string) tea.
 
 // ModelPicker is an interactive list for selecting a model.
 type ModelPicker struct {
-	models   []ai.ModelInfo
-	cursor   int
-	active   string // currently active model ID (for marking)
-	width    int
-	height   int
-	offset   int // scroll offset for long lists
-	provider string
+	models         []ai.ModelInfo
+	cursor         int
+	active         string // currently active model ID (for marking)
+	width          int
+	height         int
+	offset         int // scroll offset for long lists
+	provider       string
+	choosingEffort bool
+	effortCursor   int
+	activeEffort   string
 }
 
 // NewModelPicker creates a model picker with the given models.
@@ -66,26 +70,57 @@ func NewModelPicker(models []ai.ModelInfo, activeModel, provider string, width, 
 
 // Update handles key events for the model picker.
 func (p *ModelPicker) Update(msg tea.Msg) tea.Cmd {
+	cursor, count := &p.cursor, len(p.models)
+	if p.choosingEffort {
+		cursor, count = &p.effortCursor, len(p.models[p.cursor].SupportedReasoningEfforts)
+	}
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch msg.Type {
 		case tea.KeyUp, tea.KeyShiftTab:
-			if p.cursor > 0 {
-				p.cursor--
+			if *cursor > 0 {
+				*cursor--
 				p.ensureVisible()
 			}
 		case tea.KeyDown, tea.KeyTab:
-			if p.cursor < len(p.models)-1 {
-				p.cursor++
+			if *cursor < count-1 {
+				*cursor++
 				p.ensureVisible()
 			}
 		case tea.KeyEnter:
 			if len(p.models) > 0 {
+				model := p.models[p.cursor]
+				if !p.choosingEffort && len(model.SupportedReasoningEfforts) > 0 {
+					p.choosingEffort = true
+					p.effortCursor, p.offset = 0, 0
+					selected := model.DefaultReasoningEffort
+					if model.ID == p.active && p.activeEffort != "" {
+						selected = p.activeEffort
+					}
+					for i, option := range model.SupportedReasoningEfforts {
+						if option.Effort == selected {
+							p.effortCursor = i
+							break
+						}
+					}
+					p.ensureVisible()
+					return nil
+				}
+				selection := ModelSelectedMsg{Model: model}
+				if p.choosingEffort {
+					selection.ReasoningEffort = model.SupportedReasoningEfforts[p.effortCursor].Effort
+				}
 				return func() tea.Msg {
-					return ModelSelectedMsg{Model: p.models[p.cursor]}
+					return selection
 				}
 			}
 		case tea.KeyEsc:
+			if p.choosingEffort {
+				p.choosingEffort = false
+				p.offset = 0
+				p.ensureVisible()
+				return nil
+			}
 			return func() tea.Msg {
 				return ModelPickerDismissedMsg{}
 			}
@@ -97,10 +132,14 @@ func (p *ModelPicker) Update(msg tea.Msg) tea.Cmd {
 // ensureVisible adjusts the scroll offset so the cursor is visible.
 func (p *ModelPicker) ensureVisible() {
 	visible := p.visibleRows()
-	if p.cursor < p.offset {
-		p.offset = p.cursor
-	} else if p.cursor >= p.offset+visible {
-		p.offset = p.cursor - visible + 1
+	cursor := p.cursor
+	if p.choosingEffort {
+		cursor = p.effortCursor
+	}
+	if cursor < p.offset {
+		p.offset = cursor
+	} else if cursor >= p.offset+visible {
+		p.offset = cursor - visible + 1
 	}
 }
 
@@ -118,46 +157,58 @@ func (p *ModelPicker) visibleRows() int {
 func (p *ModelPicker) View() string {
 	var sb strings.Builder
 
-	title := StyleProductName.Render(fmt.Sprintf("  Select a model (%s)", p.provider))
-	subtitle := StyleDimText.Render("  ↑/↓ navigate · Enter select · Esc cancel")
+	heading, escape := fmt.Sprintf("Select a model (%s)", p.provider), "cancel"
+	count, cursor := len(p.models), p.cursor
+	if p.choosingEffort {
+		heading, escape = "Select reasoning effort ("+p.models[p.cursor].ID+")", "back"
+		count, cursor = len(p.models[p.cursor].SupportedReasoningEfforts), p.effortCursor
+	}
+	title := StyleProductName.Render("  " + heading)
+	subtitle := StyleDimText.Render("  ↑/↓ navigate · Enter select · Esc " + escape)
 	sb.WriteString(title + "\n")
 	sb.WriteString(subtitle + "\n")
-	sb.WriteString(StyleDimText.Render("  "+strings.Repeat("─", p.width-4)) + "\n")
+	sb.WriteString(StyleDimText.Render("  "+strings.Repeat("─", max(0, p.width-4))) + "\n")
 
 	visible := p.visibleRows()
 	end := p.offset + visible
-	if end > len(p.models) {
-		end = len(p.models)
+	if end > count {
+		end = count
 	}
 
 	for i := p.offset; i < end; i++ {
-		m := p.models[i]
-
-		if i == p.cursor {
-			marker := StyleProductAccent.Render("  ▸ ")
-			text := StyleProductName.Render(m.ID)
-			if m.Name != "" && m.Name != m.ID {
-				text += StyleDimText.Render(" (" + m.Name + ")")
+		var id, name, tag string
+		if p.choosingEffort {
+			model := p.models[p.cursor]
+			option := model.SupportedReasoningEfforts[i]
+			id, name = option.Effort, option.Description
+			if model.ID == p.active && id == p.activeEffort {
+				tag = " [current]"
+			} else if id == model.DefaultReasoningEffort {
+				tag = " [default]"
 			}
-			if m.ID == p.active {
-				text += StyleDimText.Render(" [current]")
+			if id == "" {
+				id, name = name, ""
 			}
-			sb.WriteString(marker + text + "\n")
 		} else {
-			marker := "    "
-			text := StyleSecondaryText.Render(m.ID)
-			if m.Name != "" && m.Name != m.ID {
-				text += StyleDimText.Render(" (" + m.Name + ")")
+			model := p.models[i]
+			id, name = model.ID, model.Name
+			if id == p.active {
+				tag = " [current]"
 			}
-			if m.ID == p.active {
-				text += StyleDimText.Render(" [current]")
-			}
-			sb.WriteString(marker + text + "\n")
 		}
+		marker, style := "    ", StyleSecondaryText
+		if i == cursor {
+			marker, style = StyleProductAccent.Render("  ▸ "), StyleProductName
+		}
+		text := style.Render(id)
+		if name != "" && name != id {
+			text += StyleDimText.Render(" (" + name + ")")
+		}
+		sb.WriteString(marker + text + StyleDimText.Render(tag) + "\n")
 	}
 
-	if len(p.models) > visible {
-		scrollInfo := StyleDimText.Render(fmt.Sprintf("  showing %d-%d of %d", p.offset+1, end, len(p.models)))
+	if count > visible {
+		scrollInfo := StyleDimText.Render(fmt.Sprintf("  showing %d-%d of %d", p.offset+1, end, count))
 		sb.WriteString(scrollInfo + "\n")
 	}
 

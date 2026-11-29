@@ -62,12 +62,26 @@ type ToolDefinition struct {
 
 // CompletionRequest is the request body for the Messages API.
 type CompletionRequest struct {
-	Model     string           `json:"model"`
-	MaxTokens int              `json:"max_tokens"`
-	System    string           `json:"system,omitempty"`
-	Messages  []Message        `json:"messages"`
-	Tools     []ToolDefinition `json:"tools,omitempty"`
-	Stream    bool             `json:"stream"`
+	ReasoningEffort string           `json:"-"` // mapped to each provider's request format
+	Model           string           `json:"model"`
+	MaxTokens       int              `json:"max_tokens"`
+	System          string           `json:"system,omitempty"`
+	Messages        []Message        `json:"messages"`
+	Tools           []ToolDefinition `json:"tools,omitempty"`
+	Stream          bool             `json:"stream"`
+}
+
+type anthropicRequest struct {
+	CompletionRequest
+	OutputConfig map[string]string `json:"output_config,omitempty"`
+}
+
+func toAnthropicRequest(req CompletionRequest) anthropicRequest {
+	result := anthropicRequest{CompletionRequest: req}
+	if req.ReasoningEffort != "" {
+		result.OutputConfig = map[string]string{"effort": req.ReasoningEffort}
+	}
+	return result
 }
 
 // StreamChunk represents a parsed SSE event from the streaming API.
@@ -89,7 +103,7 @@ func (c *Client) Complete(ctx context.Context, req CompletionRequest) (string, e
 		req.Model = c.model
 	}
 
-	body, err := json.Marshal(req)
+	body, err := json.Marshal(toAnthropicRequest(req))
 	if err != nil {
 		return "", fmt.Errorf("marshal request: %w", err)
 	}
@@ -159,8 +173,11 @@ func (c *Client) ListModels(ctx context.Context) ([]ModelInfo, error) {
 
 	var result struct {
 		Data []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
+			ID           string `json:"id"`
+			DisplayName  string `json:"display_name"`
+			Capabilities struct {
+				Effort map[string]json.RawMessage `json:"effort"`
+			} `json:"capabilities"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
@@ -174,6 +191,20 @@ func (c *Client) ListModels(ctx context.Context) ([]ModelInfo, error) {
 			name = m.ID
 		}
 		models[i] = ModelInfo{ID: m.ID, Name: name}
+		for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
+			var support struct{ Supported bool }
+			if data := m.Capabilities.Effort[effort]; len(data) > 0 {
+				if err := json.Unmarshal(data, &support); err != nil {
+					return nil, fmt.Errorf("decode effort capability: %w", err)
+				}
+			}
+			if support.Supported {
+				models[i].SupportedReasoningEfforts = append(models[i].SupportedReasoningEfforts, ReasoningEffortOption{Effort: effort})
+			}
+		}
+		if len(models[i].SupportedReasoningEfforts) > 0 {
+			models[i].SupportedReasoningEfforts = append([]ReasoningEffortOption{{Description: "Provider default"}}, models[i].SupportedReasoningEfforts...)
+		}
 	}
 	return models, nil
 }

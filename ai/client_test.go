@@ -142,7 +142,7 @@ func TestAnthropicListModels(t *testing.T) {
 
 		json.NewEncoder(w).Encode(map[string]any{
 			"data": []map[string]any{
-				{"id": "claude-opus-4-6", "display_name": "Claude Opus 4.6"},
+				{"id": "claude-opus-4-6", "display_name": "Claude Opus 4.6", "capabilities": map[string]any{"effort": map[string]any{"supported": true, "low": map[string]bool{"supported": true}, "medium": map[string]bool{"supported": true}, "high": map[string]bool{"supported": true}, "max": map[string]bool{"supported": true}, "xhigh": map[string]bool{"supported": false}}}},
 				{"id": "claude-sonnet-4-6", "display_name": "Claude Sonnet 4.6"},
 			},
 		})
@@ -164,5 +164,17 @@ func TestAnthropicListModels(t *testing.T) {
 	}
 	if models[0].Name != "Claude Opus 4.6" {
 		t.Errorf("models[0].Name = %q, want Claude Opus 4.6", models[0].Name)
+	}
+	want := []string{"", "low", "medium", "high", "max"}
+	if len(models[0].SupportedReasoningEfforts) != len(want) {
+		t.Fatalf("efforts = %+v", models[0].SupportedReasoningEfforts)
+	}
+	for i, effort := range want {
+		if models[0].SupportedReasoningEfforts[i].Effort != effort {
+			t.Fatalf("effort[%d] = %+v", i, models[0].SupportedReasoningEfforts[i])
+		}
+	}
+	if len(models[1].SupportedReasoningEfforts) != 0 {
+		t.Fatal("offered effort without model capabilities")
 	}
 }

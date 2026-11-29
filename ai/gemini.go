@@ -145,6 +145,26 @@ func (c *GeminiClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 			name = id
 		}
 		models[i] = ModelInfo{ID: id, Name: name}
+		// shortcut: Gemini's model list omits thinking levels; update this catalog for new model families.
+		var efforts []string
+		switch strings.TrimSuffix(id, "-preview") {
+		case "gemini-2.5-flash", "gemini-2.5-flash-lite":
+			efforts = []string{"none", "low", "medium", "high"}
+		case "gemini-2.5-pro", "gemini-3.1-pro", "gemini-4-argon", "gemini-3.8-flash":
+			efforts = []string{"low", "medium", "high"}
+		case "gemini-3-pro":
+			efforts = []string{"low", "high"}
+		case "gemini-3-flash", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.6-flash":
+			efforts = []string{"minimal", "low", "medium", "high"}
+		case "gemini-4-neon", "gemini-4-hydrogen":
+			efforts = []string{"low", "medium", "high", "xhigh"}
+		}
+		if len(efforts) > 0 {
+			models[i].SupportedReasoningEfforts = []ReasoningEffortOption{{Description: "Provider default"}}
+			for _, effort := range efforts {
+				models[i].SupportedReasoningEfforts = append(models[i].SupportedReasoningEfforts, ReasoningEffortOption{Effort: effort})
+			}
+		}
 	}
 	return models, nil
 }

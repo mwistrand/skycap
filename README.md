@@ -235,7 +235,11 @@ When the sign-in panel is ready, run `/login open` to open your default browser 
 
 If the browser callback reports `state mismatch` or `invalid_request`, run `/login device`, then `/login open`, and enter the one-time code shown in Skycap. Device sign-in avoids the localhost callback; your account or workspace may require enabling device-code authentication in ChatGPT security settings.
 
-Use `/login cancel` to stop a pending login and `/model list` to reopen the picker. Run `skycap setup` and choose `codex` to save it as your default; leave the model blank to choose after login.
+Use `/login cancel` to stop a pending login and `/model list` to reopen the picker. After selecting a model with reasoning controls, choose its reasoning effort (such as low, medium, high, or other model-specific levels). Escape returns to the model list. The selected effort appears beside the model and applies to requests for the current app session.
+
+The same picker supports Claude's advertised effort capabilities, [Gemini's documented thinking levels](https://ai.google.dev/gemini-api/docs/openai#thinking), and Ollama's advertised thinking controls. Models without known controls skip this step. Selecting “Provider default” leaves the setting to the provider; `/model <name>` also uses the provider default. Gemini models absent from the supported catalog do not offer effort choices.
+
+Run `skycap setup` and choose `codex` to save it as your default; leave the model blank to choose after login.
 
 Codex manages and refreshes credentials in Skycap's data directory (`~/.local/share/skycap/codex`, or `$XDG_DATA_HOME/skycap/codex`). This login is separate from your normal Codex CLI login. Skycap does not store a ChatGPT password or use an OpenAI API key. Subscription usage limits apply. The browser callback requires access to the machine running Skycap; remote terminals may need port forwarding.
 

@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mwistrand/skycap/ai"
+	"github.com/mwistrand/skycap/config"
 )
 
 func TestModelPickerCursorStartsOnActive(t *testing.T) {
@@ -18,6 +20,98 @@ func TestModelPickerCursorStartsOnActive(t *testing.T) {
 	picker := NewModelPicker(models, "model-b", "test", 80, 20)
 	if picker.cursor != 1 {
 		t.Errorf("cursor = %d, want 1 (should start on active model)", picker.cursor)
+	}
+}
+
+type reasoningProvider struct {
+	stubProvider
+	request ai.CompletionRequest
+}
+
+func (p *reasoningProvider) StreamWithRetry(ctx context.Context, req ai.CompletionRequest) (<-chan ai.StreamChunk, error) {
+	p.request = req
+	return p.Stream(ctx, req)
+}
+
+func (p *reasoningProvider) Complete(_ context.Context, req ai.CompletionRequest) (string, error) {
+	p.request = req
+	return "recap", nil
+}
+
+func TestSelectedReasoningEffortReachesRequests(t *testing.T) {
+	for _, path := range []string{"chat", "resume", "follow-up", "generation"} {
+		t.Run(path, func(t *testing.T) {
+			app := newTestApp(t)
+			provider := &reasoningProvider{}
+			app.aiClient = provider
+			app.activeProvider = "codex"
+			model := ai.ModelInfo{ID: "reasoning-model", SupportedReasoningEfforts: []ai.ReasoningEffortOption{{Effort: "high"}}}
+			app.Update(ModelsLoadedMsg{Provider: "codex", Models: []ai.ModelInfo{model}})
+			app.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			if app.activeModel != "" {
+				t.Fatal("model changed before confirming effort")
+			}
+			_, cmd := app.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			app.Update(cmd())
+			if app.modelPicker != nil || !strings.Contains(app.contextBar.View(), "high") {
+				t.Fatal("selection did not close picker and display effort")
+			}
+			app.session = &ai.ConversationSession{Messages: []ai.Message{{Role: "user", Content: "question"}}}
+			switch path {
+			case "chat":
+				_, cmd = app.handleSubmit(SubmitMsg{Text: "hello"})
+			case "resume":
+				app.pendingResumeContinue = true
+				_, cmd = app.handleSubmit(SubmitMsg{Text: "yes"})
+			case "follow-up":
+				app.streamToolUsed = true
+				_, cmd = app.handleStreamToken(StreamTokenMsg{Done: true})
+			case "generation":
+				cmd = app.applyCommandResult(&CommandResult{StreamRequest: &ai.CompletionRequest{}})
+			}
+			if cmd == nil {
+				t.Fatal("no generation command")
+			}
+			cmd()
+			if provider.request.Model != model.ID || provider.request.ReasoningEffort != "high" {
+				t.Fatalf("request = %+v", provider.request)
+			}
+			app.endStream()
+		})
+	}
+}
+
+func TestModelPickerPreservesEffortAndCancellation(t *testing.T) {
+	app := newTestApp(t)
+	app.activeProvider = "codex"
+	model := ai.ModelInfo{ID: "reasoning", DefaultReasoningEffort: "low", SupportedReasoningEfforts: []ai.ReasoningEffortOption{{Effort: "low"}, {Effort: "high"}}}
+	app.Update(ModelSelectedMsg{Model: model, ReasoningEffort: "high"})
+	app.Update(ModelsLoadedMsg{Provider: "codex", Models: []ai.ModelInfo{model}})
+	app.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if app.modelPicker.effortCursor != 1 || !strings.Contains(app.modelPicker.View(), "[current]") {
+		t.Fatal("current effort was not preserved")
+	}
+	app.Update(tea.KeyMsg{Type: tea.KeyUp})
+	app.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	_, cmd := app.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	app.Update(cmd())
+	if app.activeReasoningEffort != "high" || app.modelPicker != nil {
+		t.Fatal("cancellation changed the active selection")
+	}
+}
+
+func TestModelAndProviderSwitchClearReasoningEffort(t *testing.T) {
+	for _, command := range []string{"/model plain", "/provider ollama"} {
+		t.Run(command, func(t *testing.T) {
+			app := newTestApp(t)
+			app.globalCfg = &config.GlobalConfig{Ollama: config.OllamaConfig{Model: "plain"}}
+			app.aiClient = stubProvider{}
+			app.activeReasoningEffort = "high"
+			result, _ := app.tryDispatchCommand(command)
+			if result.Err != nil || app.activeReasoningEffort != "" {
+				t.Fatalf("switch did not clear effort: %+v", result)
+			}
+		})
 	}
 }
 
@@ -188,5 +282,62 @@ func TestModelPickerViewContent(t *testing.T) {
 	}
 	if !strings.Contains(view, "[current]") {
 		t.Error("View should mark active model with [current]")
+	}
+}
+
+func TestModelPickerReasoningEffort(t *testing.T) {
+	for _, provider := range []string{"codex", "gemini", "anthropic", "ollama"} {
+		t.Run(provider, func(t *testing.T) {
+			model := ai.ModelInfo{ID: "reasoning-model", DefaultReasoningEffort: "medium", SupportedReasoningEfforts: []ai.ReasoningEffortOption{
+				{Effort: "low", Description: "Fast"}, {Effort: "medium", Description: "Balanced"}, {Effort: "high", Description: "Thorough"}, {Effort: "custom", Description: "Provider-specific"},
+			}}
+			picker := NewModelPicker([]ai.ModelInfo{model}, "", provider, 80, 8)
+			if cmd := picker.Update(tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
+				t.Fatal("model selected before choosing reasoning effort")
+			}
+			if view := picker.View(); !strings.Contains(view, "reasoning effort") || !strings.Contains(view, "Balanced") || !strings.Contains(view, "[default]") {
+				t.Fatalf("missing effort choices: %s", view)
+			}
+			picker.Update(tea.KeyMsg{Type: tea.KeyDown})
+			picker.Update(tea.KeyMsg{Type: tea.KeyTab})
+			cmd := picker.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			if cmd == nil {
+				t.Fatal("no selection command")
+			}
+			selected := cmd().(ModelSelectedMsg)
+			if selected.Model.ID != model.ID || selected.ReasoningEffort != "custom" {
+				t.Fatalf("selection = %+v", selected)
+			}
+		})
+	}
+}
+
+func TestModelPickerEffortBackAndCancel(t *testing.T) {
+	models := []ai.ModelInfo{{ID: "plain"}, {ID: "reasoning", SupportedReasoningEfforts: []ai.ReasoningEffortOption{{Effort: "high"}}}}
+	picker := NewModelPicker(models, "reasoning", "codex", 80, 20)
+	picker.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd := picker.Update(tea.KeyMsg{Type: tea.KeyEsc}); cmd != nil {
+		t.Fatal("Esc from effort should return to models")
+	}
+	if picker.cursor != 1 || !strings.Contains(picker.View(), "Select a model") {
+		t.Fatal("did not return to selected model")
+	}
+	picker.Update(tea.KeyMsg{Type: tea.KeyUp})
+	cmd := picker.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || cmd().(ModelSelectedMsg).ReasoningEffort != "" {
+		t.Fatal("plain model should select immediately without an effort")
+	}
+}
+
+func TestModelPickerProviderDefault(t *testing.T) {
+	model := ai.ModelInfo{ID: "reasoning", SupportedReasoningEfforts: []ai.ReasoningEffortOption{{Description: "Provider default"}, {Effort: "high"}}}
+	picker := NewModelPicker([]ai.ModelInfo{model}, "", "gemini", 80, 20)
+	picker.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if view := picker.View(); !strings.Contains(view, "Provider default") || !strings.Contains(view, "[default]") {
+		t.Fatalf("missing default: %s", view)
+	}
+	cmd := picker.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || cmd().(ModelSelectedMsg).ReasoningEffort != "" {
+		t.Fatal("provider default must leave effort unset")
 	}
 }

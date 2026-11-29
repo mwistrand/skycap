@@ -1323,8 +1323,10 @@ func TestSessionRecapUsesSelectedFeatureContext(t *testing.T) {
 			asyncIndex = i + 1
 		}
 	}
-	app.aiClient = stubProvider{}
+	provider := &reasoningProvider{}
+	app.aiClient = provider
 	app.activeModel = "test-model"
+	app.activeReasoningEffort = "high"
 	result, _ = app.tryDispatchCommand(fmt.Sprintf("/session recap %d", asyncIndex))
 	if result.Err != nil || result.Cmd == nil {
 		t.Fatalf("async recap result = %+v, err = %v", result, result.Err)
@@ -1332,6 +1334,9 @@ func TestSessionRecapUsesSelectedFeatureContext(t *testing.T) {
 	msg, ok := result.Cmd().(RecapLoadedMsg)
 	if !ok || msg.FeatureID != exportFeature.ID {
 		t.Fatalf("recap message = %+v, ok = %v", msg, ok)
+	}
+	if provider.request.ReasoningEffort != "high" {
+		t.Fatalf("recap effort = %q, want high", provider.request.ReasoningEffort)
 	}
 }
 

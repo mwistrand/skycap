@@ -39,15 +39,16 @@ type App struct {
 	loginBrowserErr string
 
 	// AI state.
-	activeProvider string // current provider (overrides config default)
-	activeModel    string // current model (overrides config default)
-	aiClient       ai.Provider
-	session        *ai.ConversationSession
-	dbSession      *db.Session           // current DB session record
-	streaming      bool                  // true while streaming an AI response
-	streamBuf      *strings.Builder      // accumulates the current AI response
-	streamCh       <-chan ai.StreamChunk // active stream channel
-	streamCancel   context.CancelFunc    // cancels the in-flight stream; nil between streams
+	activeProvider        string // current provider (overrides config default)
+	activeModel           string // current model (overrides config default)
+	activeReasoningEffort string
+	aiClient              ai.Provider
+	session               *ai.ConversationSession
+	dbSession             *db.Session           // current DB session record
+	streaming             bool                  // true while streaming an AI response
+	streamBuf             *strings.Builder      // accumulates the current AI response
+	streamCh              <-chan ai.StreamChunk // active stream channel
+	streamCancel          context.CancelFunc    // cancels the in-flight stream; nil between streams
 	// streamLogger is slog.Default() pre-scoped with turn_id so that
 	// every log entry produced inside one chat turn is greppable as a
 	// unit. Set by startStream, used everywhere stream lifecycle events
@@ -541,6 +542,7 @@ func (a *App) handleModelsLoaded(msg ModelsLoadedMsg) (tea.Model, tea.Cmd) {
 	}
 
 	a.modelPicker = NewModelPicker(msg.Models, a.activeModel, provider, a.width, a.chatViewHeight())
+	a.modelPicker.activeEffort = a.activeReasoningEffort
 	return a, nil
 }
 
@@ -548,10 +550,15 @@ func (a *App) handleModelsLoaded(msg ModelsLoadedMsg) (tea.Model, tea.Cmd) {
 func (a *App) handleModelSelected(msg ModelSelectedMsg) (tea.Model, tea.Cmd) {
 	a.modelPicker = nil
 	a.activeModel = msg.Model.ID
-	a.contextBar.SetModel(msg.Model.ID)
+	a.activeReasoningEffort = msg.ReasoningEffort
+	label := msg.Model.ID
+	if msg.ReasoningEffort != "" {
+		label += " (" + msg.ReasoningEffort + ")"
+	}
+	a.contextBar.SetModel(label)
 	a.chatView.AddMessage(ChatMessage{
 		Role:    RoleSystem,
-		Content: fmt.Sprintf("Model set to %s", msg.Model.ID),
+		Content: fmt.Sprintf("Model set to %s", label),
 	})
 	return a, nil
 }
@@ -609,6 +616,7 @@ func (a *App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 			a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
 
 			req := a.session.ToRequest(a.activeModel)
+			req.ReasoningEffort = a.activeReasoningEffort
 			client := a.aiClient
 			ctx := a.startStream()
 			return a, func() tea.Msg {
@@ -657,6 +665,7 @@ func (a *App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 	a.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
 
 	req := a.session.ToRequest(a.activeModel)
+	req.ReasoningEffort = a.activeReasoningEffort
 	client := a.aiClient
 	ctx := a.startStream()
 	return a, func() tea.Msg {
@@ -717,11 +726,12 @@ func (a *App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 				)
 
 				req := ai.CompletionRequest{
-					Model:     a.activeModel,
-					MaxTokens: 4096,
-					System:    a.session.SystemPrompt,
-					Messages:  ephemeralMsgs,
-					Tools:     a.session.Tools,
+					ReasoningEffort: a.activeReasoningEffort,
+					Model:           a.activeModel,
+					MaxTokens:       4096,
+					System:          a.session.SystemPrompt,
+					Messages:        ephemeralMsgs,
+					Tools:           a.session.Tools,
 				}
 				a.streaming = true
 				a.streamBuf.Reset()

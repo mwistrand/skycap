@@ -25,7 +25,7 @@ func (c *Client) Stream(ctx context.Context, req CompletionRequest) (<-chan Stre
 		req.Model = c.model
 	}
 
-	body, err := json.Marshal(req)
+	body, err := json.Marshal(toAnthropicRequest(req))
 	if err != nil {
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}

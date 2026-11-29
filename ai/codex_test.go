@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -100,7 +101,7 @@ func TestCodexHelper(t *testing.T) {
 			if string(msg.Params["cursor"]) == `"page-2"` {
 				result = map[string]any{"data": []map[string]string{{"id": "alias-2", "model": "second-model", "displayName": "Second"}}, "nextCursor": nil}
 			} else {
-				result = map[string]any{"data": []map[string]string{{"id": "alias", "model": "test-model", "displayName": "Test"}}, "nextCursor": "page-2"}
+				result = map[string]any{"data": []map[string]any{{"id": "alias", "model": "test-model", "displayName": "Test", "defaultReasoningEffort": "medium", "supportedReasoningEfforts": []map[string]string{{"reasoningEffort": "low", "description": "Fast"}, {"reasoningEffort": "medium", "description": "Balanced"}, {"reasoningEffort": "high", "description": "Thorough"}, {"reasoningEffort": "xhigh", "description": "Extra thorough"}}}}, "nextCursor": "page-2"}
 			}
 		case "thread/start":
 			if string(msg.Params["ephemeral"]) != "true" || string(msg.Params["sandbox"]) != `"read-only"` || string(msg.Params["approvalPolicy"]) != `"never"` || string(msg.Params["environments"]) != "[]" {
@@ -116,6 +117,13 @@ func TestCodexHelper(t *testing.T) {
 			}
 			result = map[string]any{"thread": map[string]string{"id": "thread-1"}}
 		case "turn/start":
+			if scenario == "effort" {
+				if string(msg.Params["effort"]) != `"high"` {
+					os.Exit(14)
+				}
+			} else if _, ok := msg.Params["effort"]; ok {
+				os.Exit(15)
+			}
 			if !strings.Contains(string(msg.Params["input"]), "prior answer") {
 				os.Exit(9)
 			}
@@ -218,6 +226,10 @@ func TestCodexModelsAndAuthentication(t *testing.T) {
 	if len(models) != 2 || models[0].ID != "test-model" || models[1].Name != "Second" {
 		t.Fatalf("models = %+v", models)
 	}
+	want := []ReasoningEffortOption{{Effort: "low", Description: "Fast"}, {Effort: "medium", Description: "Balanced"}, {Effort: "high", Description: "Thorough"}, {Effort: "xhigh", Description: "Extra thorough"}}
+	if models[0].DefaultReasoningEffort != "medium" || !reflect.DeepEqual(models[0].SupportedReasoningEfforts, want) || len(models[1].SupportedReasoningEfforts) != 0 {
+		t.Fatalf("model reasoning options = %+v", models)
+	}
 	for _, scenario := range []string{"api-key", "signed-out"} {
 		t.Run(scenario, func(t *testing.T) {
 			c := testCodex(t, scenario)
@@ -276,6 +288,16 @@ func TestCodexComplete(t *testing.T) {
 	text, err := c.Complete(context.Background(), codexRequest())
 	if err != nil || text != "Hello" {
 		t.Fatalf("Complete = %q, %v", text, err)
+	}
+}
+
+func TestCodexReasoningEffort(t *testing.T) {
+	c := testCodex(t, "effort")
+	req := codexRequest()
+	req.ReasoningEffort = "high"
+	text, err := c.Complete(context.Background(), req)
+	if err != nil || text != "Hello" {
+		t.Fatalf("Complete with effort = %q, %v", text, err)
 	}
 }
 

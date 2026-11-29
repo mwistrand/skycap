@@ -131,8 +131,10 @@ func (c *CodexClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	for {
 		var result struct {
 			Data []struct {
-				Model       string
-				DisplayName string `json:"displayName"`
+				Model                     string
+				DisplayName               string                  `json:"displayName"`
+				SupportedReasoningEfforts []ReasoningEffortOption `json:"supportedReasoningEfforts"`
+				DefaultReasoningEffort    string                  `json:"defaultReasoningEffort"`
 			}
 			NextCursor *string `json:"nextCursor"`
 		}
@@ -140,7 +142,7 @@ func (c *CodexClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 			return nil, err
 		}
 		for _, m := range result.Data {
-			models = append(models, ModelInfo{ID: m.Model, Name: m.DisplayName})
+			models = append(models, ModelInfo{ID: m.Model, Name: m.DisplayName, SupportedReasoningEfforts: m.SupportedReasoningEfforts, DefaultReasoningEffort: m.DefaultReasoningEffort})
 		}
 		if result.NextCursor == nil || *result.NextCursor == "" {
 			return models, nil
@@ -213,7 +215,11 @@ func (c *CodexClient) Stream(ctx context.Context, req CompletionRequest) (<-chan
 	}
 	input := "Continue this conversation. The JSON below contains prior messages in order; respond to the latest user message.\n" + string(history)
 	var turn json.RawMessage
-	if err := r.call("turn/start", map[string]any{"threadId": thread.Thread.ID, "input": []map[string]string{{"type": "text", "text": input}}, "environments": []any{}}, &turn); err != nil {
+	turnParams := map[string]any{"threadId": thread.Thread.ID, "input": []map[string]string{{"type": "text", "text": input}}, "environments": []any{}}
+	if req.ReasoningEffort != "" {
+		turnParams["effort"] = req.ReasoningEffort
+	}
+	if err := r.call("turn/start", turnParams, &turn); err != nil {
 		return fail(err)
 	}
 	ch := make(chan StreamChunk, 64)
