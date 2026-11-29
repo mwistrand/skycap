@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func TestInitReturnsNil(t *testing.T) {
@@ -53,5 +55,37 @@ func TestLayoutPromptWidth(t *testing.T) {
 	want := 96
 	if got := app.prompt.input.Width(); got != want {
 		t.Errorf("prompt width = %d, want %d", got, want)
+	}
+}
+
+func TestTypingDoesNotScrollChat(t *testing.T) {
+	for _, position := range []string{"middle", "bottom"} {
+		t.Run(position, func(t *testing.T) {
+			app := newTestApp(t)
+			app.ready = true
+			app.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: strings.Repeat("chat line\n", 100)})
+			if position == "middle" {
+				app.chatView.viewport.SetYOffset(30)
+			}
+			offset := app.chatView.viewport.YOffset
+			text := "build jobs with useful feedback"
+			for _, r := range text {
+				app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+				if got := app.chatView.viewport.YOffset; got != offset {
+					t.Fatalf("typing %q moved chat offset from %d to %d", r, offset, got)
+				}
+			}
+			if got := app.prompt.input.Value(); got != text {
+				t.Errorf("prompt = %q, want %q", got, text)
+			}
+			app.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+			if app.chatView.viewport.YOffset >= offset {
+				t.Fatal("Page Up did not scroll chat up")
+			}
+			app.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+			if got := app.chatView.viewport.YOffset; got != offset {
+				t.Errorf("Page Down returned to offset %d, want %d", got, offset)
+			}
+		})
 	}
 }

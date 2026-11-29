@@ -59,6 +59,32 @@ func TestSetSizeSkipsRerenderOnHeightOnly(t *testing.T) {
 	_ = contentAfterWidth
 }
 
+func TestSetSizePreservesScrollOffset(t *testing.T) {
+	cv := NewChatView(80, 5)
+	for i := 0; i < 10; i++ {
+		cv.AddMessage(ChatMessage{Role: RoleUser, Content: "message"})
+	}
+	cv.viewport.SetYOffset(3)
+
+	cv.SetSize(80, 4)
+
+	if got := cv.viewport.YOffset; got != 3 {
+		t.Errorf("YOffset = %d, want 3", got)
+	}
+}
+
+func TestSetSizeClampsOffsetAfterWidthRerender(t *testing.T) {
+	cv := NewChatView(40, 20)
+	cv.AddMessage(ChatMessage{Role: RoleUser, Content: strings.Repeat("word ", 134)})
+	cv.viewport.SetYOffset(1)
+
+	cv.SetSize(50, 20)
+
+	if got := cv.viewport.YOffset; got != 0 {
+		t.Errorf("YOffset = %d, want 0", got)
+	}
+}
+
 func TestLipglossWrapBasic(t *testing.T) {
 	tests := []struct {
 		name     string

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -22,6 +23,11 @@ type ChatView struct {
 // NewChatView creates an empty chat viewport.
 func NewChatView(width, height int) ChatView {
 	vp := viewport.New(width, height)
+	// Reserve typing and cursor keys for the prompt; pager shortcuts include letters.
+	vp.KeyMap = viewport.KeyMap{
+		PageUp:   key.NewBinding(key.WithKeys("pgup")),
+		PageDown: key.NewBinding(key.WithKeys("pgdown")),
+	}
 	vp.Style = lipgloss.NewStyle().Background(ColorBgMain)
 	vp.SetContent("")
 	return ChatView{
@@ -31,16 +37,11 @@ func NewChatView(width, height int) ChatView {
 	}
 }
 
-// SetSize updates the viewport dimensions, preserving the scroll position.
-// If the viewport was pinned to the bottom (the common case during active
-// conversation), it stays pinned after the resize so the chat doesn't
-// visually bounce when the prompt grows or shrinks.
-//
-// When only the height changes (e.g., prompt grows/shrinks during typing),
-// the content is unchanged so we skip the expensive rerender to avoid
-// disrupting the viewport's scroll state.
+// SetSize updates the viewport dimensions while preserving the scroll position.
+// When only the height changes (e.g., prompt grows/shrinks during typing), the
+// content is unchanged so we skip the expensive rerender.
 func (c *ChatView) SetSize(width, height int) {
-	atBottom := c.viewport.AtBottom()
+	offset := c.viewport.YOffset
 	widthChanged := c.width != width
 	c.width = width
 	c.height = height
@@ -49,9 +50,7 @@ func (c *ChatView) SetSize(width, height int) {
 	if widthChanged {
 		c.rerender()
 	}
-	if atBottom {
-		c.viewport.GotoBottom()
-	}
+	c.viewport.SetYOffset(offset)
 }
 
 // SetFeatureMode controls the user badge color. The change takes effect on the
