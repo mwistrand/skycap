@@ -15,8 +15,8 @@ type AppContext struct {
 }
 
 // ResolveContext determines the active context using the priority order:
-//  1. .skycaprc in cwd or ancestor directory → product slug
-//  2. ~/.skycap/context.json → product slug, feature slug, session ID
+//  1. context.json in DataDir → product slug, feature slug, session ID
+//  2. .skycaprc in cwd or ancestor directory → fallback product slug
 //  3. Empty context (callers check what's set)
 func ResolveContext() (*AppContext, error) {
 	return resolveContextFrom("", "")
@@ -40,7 +40,7 @@ func resolveContextFrom(startDir, globalDir string) (*AppContext, error) {
 		return nil, err
 	}
 	if saved != nil {
-		if ctx.ProductSlug == "" {
+		if saved.ProductSlug != "" {
 			ctx.ProductSlug = saved.ProductSlug
 		}
 		ctx.FeatureSlug = saved.FeatureSlug

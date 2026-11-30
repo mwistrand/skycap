@@ -241,6 +241,9 @@ func runInit(cmd *cobra.Command, args []string) error {
 	if err := config.WriteProjectConfig(cwd, cfg); err != nil {
 		return err
 	}
+	if err := config.SaveContext(&config.AppContext{ProductSlug: slug}); err != nil {
+		return fmt.Errorf("save context: %w", err)
+	}
 
 	fmt.Println("Created .skycaprc — add it to version control.")
 	return nil

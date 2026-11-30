@@ -79,7 +79,7 @@ skycap version
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
 | `/provider [<name>]` | Show or switch AI provider |
-| `/login [open|device|cancel]` | Sign in to ChatGPT, open the browser, or cancel sign-in |
+| `/login [open\|device\|cancel]` | Sign in to ChatGPT, open the browser, or cancel sign-in |
 | `/model [list\|<name>]` | Show, list, or switch models |
 | `/generate <type> [topic]` | Generate an artifact (see below) |
 | `/export <jira\|markdown\|brief> [path]` | Export artifacts or compact decision context |
@@ -282,8 +282,8 @@ jira_project_key = "PROJ"
 
 Skycap resolves the active product using this priority:
 
-1. `.skycaprc` in the current directory or an ancestor
-2. Persisted context from the last `/product open` command
+1. Persisted context from the last product selected or created
+2. `.skycaprc` in the current directory or an ancestor, when no product selection is saved
 
 ## Data storage
 

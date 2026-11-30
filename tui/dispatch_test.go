@@ -37,6 +37,7 @@ func ctx() context.Context { return context.Background() }
 
 func newTestApp(t *testing.T) *App {
 	t.Helper()
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	database, err := db.OpenSQLite(":memory:")
 	if err != nil {
 		t.Fatalf("OpenSQLite: %v", err)
@@ -185,6 +186,52 @@ func TestProductOpenNotFound(t *testing.T) {
 	result, _ := app.tryDispatchCommand("/product open nonexistent")
 	if result.Err == nil {
 		t.Fatal("expected error for nonexistent product")
+	}
+}
+
+func TestProductSelectionSurvivesRestart(t *testing.T) {
+	for _, command := range []string{"/product open selected", "/product new Selected"} {
+		t.Run(command, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			app := newTestApp(t)
+			if _, err := app.store.CreateProduct(ctx(), "default", "Default", ""); err != nil {
+				t.Fatal(err)
+			}
+			if command == "/product open selected" {
+				if _, err := app.store.CreateProduct(ctx(), "selected", "Selected", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := config.WriteProjectConfig(".", &config.ProjectConfig{Product: "default"}); err != nil {
+				t.Fatal(err)
+			}
+			initial, err := config.ResolveContext()
+			if err != nil {
+				t.Fatal(err)
+			}
+			app.ctx = initial
+			if initial.ProductSlug != "default" {
+				t.Fatalf("initial product = %q, want default", initial.ProductSlug)
+			}
+
+			result, _ := app.tryDispatchCommand(command)
+			if result.Err != nil {
+				t.Fatal(result.Err)
+			}
+			app.applyCommandResult(result)
+
+			restored, err := config.ResolveContext()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if restored.ProductSlug != "selected" {
+				t.Fatalf("restored product = %q, want selected", restored.ProductSlug)
+			}
+			reopened := NewApp(ctx(), restored, app.store, nil, nil)
+			if reopened.contextBar.productName != "Selected" {
+				t.Errorf("displayed product = %q, want Selected", reopened.contextBar.productName)
+			}
+		})
 	}
 }
 

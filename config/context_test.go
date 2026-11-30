@@ -46,7 +46,7 @@ func TestResolveContextFromJSON(t *testing.T) {
 	}
 }
 
-func TestResolveContextSkycaprcTakesPrecedence(t *testing.T) {
+func TestResolveContextSavedSelectionTakesPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	globalDir := t.TempDir()
 
@@ -64,9 +64,9 @@ func TestResolveContextSkycaprcTakesPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveContextFrom: %v", err)
 	}
-	// Product comes from .skycaprc
-	if ctx.ProductSlug != "from-rc" {
-		t.Errorf("ProductSlug = %q, want %q", ctx.ProductSlug, "from-rc")
+	// The last selected product survives restarting in an initialized directory.
+	if ctx.ProductSlug != "from-json" {
+		t.Errorf("ProductSlug = %q, want %q", ctx.ProductSlug, "from-json")
 	}
 	// Feature and session still come from context.json
 	if ctx.FeatureSlug != "auth" {
@@ -74,6 +74,25 @@ func TestResolveContextSkycaprcTakesPrecedence(t *testing.T) {
 	}
 	if ctx.SessionID != "sess-123" {
 		t.Errorf("SessionID = %q, want %q", ctx.SessionID, "sess-123")
+	}
+}
+
+func TestResolveContextEmptySavedSelectionFallsBackToSkycaprc(t *testing.T) {
+	dir := t.TempDir()
+	globalDir := t.TempDir()
+	if err := WriteProjectConfig(dir, &ProjectConfig{Product: "from-rc"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveContextTo(&AppContext{}, globalDir); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, err := resolveContextFrom(dir, globalDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.ProductSlug != "from-rc" {
+		t.Errorf("ProductSlug = %q, want from-rc", ctx.ProductSlug)
 	}
 }
 
