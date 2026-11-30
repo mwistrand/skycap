@@ -2,6 +2,8 @@ package tui
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -239,12 +241,61 @@ func TestStatusIncludesIntakeStatus(t *testing.T) {
 	}
 }
 
-func TestGenerationRejectsDifferentCheckoutProduct(t *testing.T) {
-	app := newTestApp(t)
-	setupCompleteProduct(t, app)
-	app.projectCfg = &config.ProjectConfig{Directory: testOutput(t, t.TempDir()).Project, Product: "other"}
-	result, _ := app.tryDispatchCommand("/generate prd")
-	if result.Err == nil || result.StreamRequest != nil || result.Generation != nil {
-		t.Fatalf("started generation in another product's checkout: %+v", result)
+func TestGenerationUsesSelectedProductInDifferentCheckout(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		t.Run(map[bool]string{false: "incomplete", true: "ready"}[ready], func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			app := newTestApp(t)
+			setupCompleteProduct(t, app)
+			p, err := app.store.GetProduct(ctx(), app.ctx.ProductSlug)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ready {
+				if err := app.store.UpdateProductIntake(ctx(), p.Slug, json.RawMessage(`{}`), false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checkout := testOutput(t, t.TempDir()).Project
+			app.projectCfg = &config.ProjectConfig{
+				Directory: checkout,
+				Product:   "other", // This checkout's product does not exist in the database.
+				Output:    config.ProjectOutputConfig{Docs: "private_/other"},
+			}
+			result, _ := app.tryDispatchCommand("/generate prd")
+			if result.Err != nil {
+				t.Fatal(result.Err)
+			}
+			if !ready {
+				if result.StreamRequest != nil || result.Generation != nil || len(result.ChatMessages) == 0 || !strings.Contains(result.ChatMessages[0].Content, "Not ready") {
+					t.Fatalf("expected intake gate for selected product: %+v", result)
+				}
+				return
+			}
+			if result.StreamRequest == nil || !strings.Contains(result.StreamRequest.System, p.Name) || result.Generation == nil || result.Generation.ProductID != p.ID {
+				t.Fatalf("expected generation scoped to selected product: %+v", result)
+			}
+			cwd, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cwd, err = filepath.EvalSymlinks(cwd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantPath := filepath.Join(cwd, "docs", p.Slug, "product.prd.md")
+			app.generation = result.Generation
+			msg := app.completeGenerationCmd("selected product PRD")().(generationCompletedMsg)
+			if msg.err != nil || msg.path != wantPath {
+				t.Fatalf("generation: %+v, want path %s", msg, wantPath)
+			}
+			artifacts, err := app.store.ListArtifacts(ctx(), p.ID, nil)
+			if err != nil || len(artifacts) != 1 || artifacts[0].FilePath != "product.prd.md" {
+				t.Fatalf("selected product artifacts: %+v, %v", artifacts, err)
+			}
+			if _, err := os.Stat(filepath.Join(checkout, "private_")); !os.IsNotExist(err) {
+				t.Fatalf("another product's output was touched: %v", err)
+			}
+		})
 	}
 }

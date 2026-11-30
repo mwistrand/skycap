@@ -2329,9 +2329,6 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 	if a.ctx == nil || a.ctx.ProductSlug == "" {
 		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
 	}
-	if a.projectCfg != nil && a.projectCfg.Product != a.ctx.ProductSlug {
-		return &CommandResult{Err: fmt.Errorf("this checkout belongs to %q — use /product open %s before generating here", a.projectCfg.Product, a.projectCfg.Product)}
-	}
 	if len(args) == 0 {
 		return &CommandResult{Err: fmt.Errorf("usage: /generate <prd|competitive|glossary|deep-dive|research-brief|decision-brief|spec|stories>")}
 	}
@@ -2473,12 +2470,16 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 	}
 
 	// Resolve output path.
-	output, err := projectOutput(a.projectCfg, ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug))
+	cfg := a.projectCfg
+	if cfg != nil && cfg.Product != a.ctx.ProductSlug {
+		cfg = nil // Another product's checkout settings must not redirect this product's output.
+	}
+	output, err := projectOutput(cfg, ResolveArtifactBasePath(cfg, a.ctx.ProductSlug))
 	if err != nil {
 		return &CommandResult{Err: err}
 	}
 	basePath := filepath.Join(output.Project, output.Docs)
-	relPath := ResolveArtifactPath(a.projectCfg, artifactType, featureSlug, topic, draft)
+	relPath := ResolveArtifactPath(cfg, artifactType, featureSlug, topic, draft)
 
 	title := titleCase(artifactType)
 	if draft {

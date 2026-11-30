@@ -133,7 +133,7 @@ Once intake is complete, generate artifacts with `/generate <type>`. Feature spe
 
 Product-level artifacts require completed product intake. Feature-level artifacts also require a completed feature intake and an active feature (`/feature open <slug>`).
 
-When a checkout has a `.skycaprc`, generation requires its product to be active and writes inside that checkout. Its `output.docs` setting selects a directory within that project and defaults to `./docs/<product-slug>/`. Skycap requires real directories along the artifact output path. Use `/export markdown <path>` to copy artifacts elsewhere. Product artifacts are written as `product.<type>.md`; feature artifacts go under `features/<slug>/<type>.md`.
+Generation uses the selected product and its intake readiness. When a checkout's `.skycaprc` names that product, its `output.docs` setting selects a directory within that project and defaults to `./docs/<product-slug>/`. Otherwise, artifacts go to `./docs/<product-slug>/` in the current working directory. Skycap requires real directories along the artifact output path. Use `/export markdown <path>` to copy artifacts elsewhere. Product artifacts are written as `product.<type>.md`; feature artifacts go under `features/<slug>/<type>.md`.
 
 ### Artifact review
 
