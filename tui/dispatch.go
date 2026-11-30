@@ -558,11 +558,11 @@ func (a *App) handleArtifactCmd(ctx context.Context, args []string) *CommandResu
 				featureID = &feature.ID
 			}
 		}
-		basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
-		if !filepath.IsAbs(basePath) && a.projectCfg != nil {
-			basePath = filepath.Join(a.projectCfg.Directory, basePath)
+		output, err := a.artifactOutput()
+		if err != nil {
+			return &CommandResult{Err: err}
 		}
-		filePath := normalizeRegisteredArtifactPath(basePath, args[3])
+		filePath := normalizeRegisteredArtifactPath(output.BasePath(), args[3])
 		artifact, err := a.store.RecordExternalArtifact(ctx, p.ID, featureID, args[1], args[2], filePath)
 		if err != nil {
 			return &CommandResult{Err: err}
@@ -985,13 +985,8 @@ func (a *App) handleInitCmd(ctx context.Context, args []string) *CommandResult {
 		return &CommandResult{Err: fmt.Errorf("get working directory: %w", err)}
 	}
 
-	docsDir := fmt.Sprintf("./docs/%s", slug)
 	cfg := &config.ProjectConfig{
 		Product: slug,
-		Output: config.ProjectOutputConfig{
-			Docs:    docsDir,
-			Stories: docsDir + "/stories",
-		},
 	}
 
 	cfg.Directory, err = filepath.EvalSymlinks(cwd)
@@ -1994,9 +1989,12 @@ func (a *App) handleExportJira(ctx context.Context) *CommandResult {
 	if artifact == nil {
 		return &CommandResult{Err: fmt.Errorf("no stories artifact recorded for this checkout — run /generate stories here first")}
 	}
+	if artifact.FileIdentity == "" {
+		return &CommandResult{Err: fmt.Errorf("stories file identity was not recorded — regenerate stories here on a filesystem supporting file identities before exporting")}
+	}
 
 	// Read stories file.
-	src, err := openArtifact(artifact)
+	src, err := (artifactfs.File{Directory: artifact.Directory, Path: artifact.FilePath, Identity: artifact.FileIdentity}).OpenRegular()
 	if err != nil {
 		return &CommandResult{Err: fmt.Errorf("open stories: %w", err)}
 	}
@@ -2470,16 +2468,12 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 	}
 
 	// Resolve output path.
-	cfg := a.projectCfg
-	if cfg != nil && cfg.Product != a.ctx.ProductSlug {
-		cfg = nil // Another product's checkout settings must not redirect this product's output.
-	}
-	output, err := projectOutput(cfg, ResolveArtifactBasePath(cfg, a.ctx.ProductSlug))
+	output, err := a.artifactOutput()
 	if err != nil {
 		return &CommandResult{Err: err}
 	}
-	basePath := filepath.Join(output.Project, output.Docs)
-	relPath := ResolveArtifactPath(cfg, artifactType, featureSlug, topic, draft)
+	basePath := output.BasePath()
+	relPath := ResolveArtifactPath(a.projectCfg, artifactType, featureSlug, topic, draft)
 
 	title := titleCase(artifactType)
 	if draft {

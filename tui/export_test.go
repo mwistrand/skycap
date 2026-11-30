@@ -59,13 +59,20 @@ func setupExportApp(t *testing.T) (*App, string) {
 **Priority:** Medium
 ---`
 
-	if _, err := WriteArtifact(docsDir, "features/auth/stories.md", storiesContent); err != nil {
+	file := artifactfs.File{Directory: docs, Path: "features/auth/stories.md"}
+	root, err := docs.Open(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Identity, err = artifactfs.WriteGenerated(root, file.Path, storiesContent)
+	root.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Record the artifact in DB.
 	fid := f.ID
-	if _, err := app.store.RecordGeneratedArtifact(ctx(), p.ID, &fid, "stories", "Stories", artifactfs.File{Directory: docs, Path: "features/auth/stories.md"}, false); err != nil {
+	if _, err := app.store.RecordGeneratedArtifact(ctx(), p.ID, &fid, "stories", "Stories", file, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -258,6 +265,94 @@ func TestJiraUsesStoriesFromCheckoutSupplyingProjectKey(t *testing.T) {
 	result, _ = app.tryDispatchCommand("/export jira")
 	if result.Err == nil || result.Cmd != nil {
 		t.Fatal("scheduled an export from a checkout with no recorded stories")
+	}
+}
+
+func TestJiraRejectsStoriesReplacedByAnotherCheckout(t *testing.T) {
+	app, _ := setupExportApp(t)
+	app.globalCfg.Defaults.OutputDir = testOutput(t, t.TempDir()).Project
+	app.globalCfg.Integrations.Jira = config.JiraConfig{BaseURL: "https://jira.example.test", Email: "test@example.test", APIToken: "example"}
+	app.projectCfg.Output = config.ProjectOutputConfig{}
+	checkoutA := app.projectCfg.Directory
+	checkoutB := testOutput(t, t.TempDir()).Project
+	p, err := app.store.GetProduct(ctx(), app.ctx.ProductSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := app.store.GetFeature(ctx(), p.ID, app.ctx.FeatureSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generate := func(checkout, content string) {
+		t.Helper()
+		app.projectCfg.Directory = checkout
+		output, err := app.artifactOutput()
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.generation = &GenerationMeta{
+			ArtifactType: "stories", Directory: output,
+			RelativePath: "features/auth/stories.md", Title: "Stories",
+			ProductID: p.ID, FeatureID: &f.ID,
+		}
+		msg := app.completeGenerationCmd(content)().(generationCompletedMsg)
+		if msg.err != nil {
+			t.Fatal(msg.err)
+		}
+	}
+	generate(checkoutA, "## Story: Checkout A\n")
+	a, err := app.store.GetCheckoutStories(ctx(), p.ID, f.ID, checkoutA)
+	if err != nil || a == nil {
+		t.Fatalf("checkout A stories = %+v, %v", a, err)
+	}
+	if err := app.store.RecordJiraIssue(ctx(), a.ID, 0, "A-1", "1001"); err != nil {
+		t.Fatal(err)
+	}
+	// Export snapshots A's stories before B replaces the shared path.
+	before, _ := app.tryDispatchCommand("/export jira")
+	if before.Err != nil || before.Cmd == nil || !strings.Contains(before.ChatMessages[0].Content, "Exporting 1 story") {
+		t.Fatalf("checkout A initial export: %+v", before)
+	}
+	generate(checkoutB, "## Story: Checkout B first\n---\n## Story: Checkout B second\n")
+	current, _ := app.tryDispatchCommand("/export jira")
+	if current.Err != nil || current.Cmd == nil || !strings.Contains(current.ChatMessages[0].Content, "Exporting 2 story") {
+		t.Fatalf("checkout B current export: %+v", current)
+	}
+	app.projectCfg.Directory = checkoutA
+	stale, _ := app.tryDispatchCommand("/export jira")
+	if stale.Err == nil || stale.Cmd != nil || !strings.Contains(stale.Err.Error(), "regenerate") {
+		t.Fatalf("scheduled stale checkout A export: %+v", stale)
+	}
+	// Regenerating in A restores its ability to export without B's stories.
+	generate(checkoutA, "## Story: Checkout A regenerated\n")
+	restored, _ := app.tryDispatchCommand("/export jira")
+	if restored.Err != nil || restored.Cmd == nil || !strings.Contains(restored.ChatMessages[0].Content, "Exporting 1 story") {
+		t.Fatalf("checkout A regenerated export: %+v", restored)
+	}
+}
+
+func TestJiraRejectsStoriesWithoutRecordedIdentity(t *testing.T) {
+	app, _ := setupExportApp(t)
+	app.globalCfg.Integrations.Jira = config.JiraConfig{BaseURL: "https://jira.example.test", Email: "test@example.test", APIToken: "example"}
+	p, err := app.store.GetProduct(ctx(), app.ctx.ProductSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := app.store.GetFeature(ctx(), p.ID, app.ctx.FeatureSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact, err := app.store.GetCheckoutStories(ctx(), p.ID, f.ID, app.projectCfg.Directory)
+	if err != nil || artifact == nil {
+		t.Fatalf("stories = %+v, %v", artifact, err)
+	}
+	legacy := artifactfs.File{Directory: artifact.Directory, Path: artifact.FilePath}
+	if _, err := app.store.RecordGeneratedArtifact(ctx(), p.ID, &f.ID, "stories", "Legacy stories", legacy, false); err != nil {
+		t.Fatal(err)
+	}
+	result, _ := app.tryDispatchCommand("/export jira")
+	if result.Err == nil || result.Cmd != nil || !strings.Contains(result.Err.Error(), "regenerate") {
+		t.Fatalf("scheduled export without provenance: %+v", result)
 	}
 }
 

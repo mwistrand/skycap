@@ -1,12 +1,67 @@
 package artifactfs
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestOpenRegularVerifiesGenerationIdentity(t *testing.T) {
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := File{Directory: Directory{Project: project, Docs: "docs"}, Path: "stories.md"}
+	root, err := file.Directory.Open(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	file.Identity, err = WriteGenerated(root, file.Path, "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Identity == "" {
+		t.Skip("filesystem does not supply a durable identity")
+	}
+	original, err := file.OpenRegular()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer original.Close()
+	if _, err := WriteGenerated(root, file.Path, "replacement"); err != nil {
+		t.Fatal(err)
+	}
+	if replaced, err := file.OpenRegular(); err == nil {
+		replaced.Close()
+		t.Fatal("opened a different generation using the original identity")
+	}
+	if data, err := io.ReadAll(original); err != nil || string(data) != "original" {
+		t.Fatalf("opened source changed after replacement: %q, %v", data, err)
+	}
+}
+
+func TestAbsoluteOutputRejectsDirectoryLinks(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(base, "linked")); err != nil {
+		t.Skip(err)
+	}
+	dir := Directory{Project: base, Docs: filepath.Join(base, "linked", "docs")}
+	if root, err := dir.Open(true); err == nil {
+		root.Close()
+		t.Fatal("opened absolute output through a symbolic link")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "docs")); !os.IsNotExist(err) {
+		t.Fatal("modified the link target")
+	}
+}
 
 func TestSavedProjectRejectsReplacementLink(t *testing.T) {
 	parent, err := filepath.EvalSymlinks(t.TempDir())

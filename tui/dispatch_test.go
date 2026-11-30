@@ -404,6 +404,7 @@ func TestInitWithActiveProduct(t *testing.T) {
 
 func TestInitWithExplicitSlug(t *testing.T) {
 	app := newTestApp(t)
+	app.globalCfg = &config.GlobalConfig{Defaults: config.DefaultsConfig{OutputDir: t.TempDir()}}
 
 	if _, err := app.store.CreateProduct(ctx(), "myapp", "My App", ""); err != nil {
 		t.Fatalf("CreateProduct: %v", err)
@@ -432,6 +433,9 @@ func TestInitWithExplicitSlug(t *testing.T) {
 	}
 	if cfg.Product != "myapp" {
 		t.Errorf("Product = %q, want %q", cfg.Product, "myapp")
+	}
+	if cfg.Output.Docs != "" || cfg.Output.Stories != "" {
+		t.Fatalf("/init should inherit output defaults: %+v", cfg.Output)
 	}
 }
 

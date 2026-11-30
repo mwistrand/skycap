@@ -44,6 +44,39 @@ func ResolveArtifactBasePath(cfg *config.ProjectConfig, productSlug string) stri
 	return fmt.Sprintf("./docs/%s", productSlug)
 }
 
+func (a *App) artifactOutput() (artifactfs.Directory, error) {
+	cfg := a.projectCfg
+	if cfg != nil && cfg.Product != a.ctx.ProductSlug {
+		cfg = nil
+	}
+	if cfg != nil && cfg.Output.Docs != "" {
+		return projectOutput(cfg, cfg.Output.Docs)
+	}
+	if a.globalCfg == nil || a.globalCfg.Defaults.OutputDir == "" {
+		return projectOutput(cfg, ResolveArtifactBasePath(cfg, a.ctx.ProductSlug))
+	}
+	if slug := a.ctx.ProductSlug; !filepath.IsLocal(slug) || filepath.Base(slug) != slug || slug == "." {
+		return artifactfs.Directory{}, fmt.Errorf("invalid product slug %q", slug)
+	}
+	base := a.globalCfg.Defaults.OutputDir
+	if base == "~" || strings.HasPrefix(base, "~/") || strings.HasPrefix(base, "~"+string(filepath.Separator)) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return artifactfs.Directory{}, fmt.Errorf("resolve global output directory: %w", err)
+		}
+		base = filepath.Join(home, strings.TrimPrefix(base[1:], string(filepath.Separator)))
+	}
+	output, err := projectOutput(cfg, ".")
+	if err != nil {
+		return artifactfs.Directory{}, err
+	}
+	if !filepath.IsAbs(base) {
+		base = filepath.Join(output.Project, base)
+	}
+	output.Docs = filepath.Join(base, a.ctx.ProductSlug)
+	return output, nil
+}
+
 // WriteArtifact writes content to the given path, creating directories as needed.
 // Returns the word count.
 func WriteArtifact(basePath, relativePath, content string) (int, error) {

@@ -133,7 +133,13 @@ Once intake is complete, generate artifacts with `/generate <type>`. Feature spe
 
 Product-level artifacts require completed product intake. Feature-level artifacts also require a completed feature intake and an active feature (`/feature open <slug>`).
 
-Generation uses the selected product and its intake readiness. When a checkout's `.skycaprc` names that product, its `output.docs` setting selects a directory within that project and defaults to `./docs/<product-slug>/`. Otherwise, artifacts go to `./docs/<product-slug>/` in the current working directory. Skycap requires real directories along the artifact output path. Use `/export markdown <path>` to copy artifacts elsewhere. Product artifacts are written as `product.<type>.md`; feature artifacts go under `features/<slug>/<type>.md`.
+Generation uses the selected product and its intake readiness. Output is resolved in this order:
+
+1. `output.docs` in a `.skycaprc` naming the selected product; this override must stay within that project.
+2. Global `[defaults] output_dir`, with a `<product-slug>/` subdirectory. `~` expands to your home directory. Relative paths resolve from the matching project directory, or the current working directory when there is no matching project.
+3. `./docs/<product-slug>/` when the global setting is empty, relative to the matching project directory or current working directory.
+
+Skycap requires real directories along the artifact output path. Use `/export markdown <path>` to copy artifacts elsewhere. Product artifacts are written as `product.<type>.md`; feature artifacts go under `features/<slug>/<type>.md`. Changing output settings affects future generations; existing artifacts keep their recorded locations for export and reset.
 
 ### Artifact review
 
@@ -143,7 +149,7 @@ Register an existing design or implementation with `/artifact register`, then ma
 
 Export generated artifacts with `/export`:
 
-- **`/export jira`** pushes stories to Jira as issues. Requires an active feature with finalized stories generated in this checkout, Jira credentials in `config.toml` under `[integrations.jira]`, and a `jira_project_key` in the active product’s `.skycaprc`. Remote Jira servers require HTTPS. Previously pushed stories are updated in place; new stories create new issues.
+- **`/export jira`** pushes stories to Jira as issues. Requires an active feature with finalized stories generated in this checkout, Jira credentials in `config.toml` under `[integrations.jira]`, and a `jira_project_key` in the active product’s `.skycaprc`. The opened stories file must match its recorded generation identity; if another checkout replaces shared global output, regenerate stories in this checkout before exporting. Stories without a recorded identity also require regeneration on a filesystem supporting file identities. Remote Jira servers require HTTPS. Previously pushed stories are updated in place; new stories create new issues.
 - **`/export markdown [path]`** copies all artifacts for the current product (and active feature, if set) to a target directory. When several generations share a destination, the newest one is exported. Regenerate artifacts from before schema 14 to record their source before exporting. The destination defaults to `.`.
 
 ## Configuration
@@ -161,7 +167,7 @@ Run `skycap setup` to create the config interactively, or edit the file directly
 [defaults]
 provider = "anthropic"            # "anthropic", "codex", "gemini", or "ollama"
 model = "claude-opus-4-6"         # default model for the chosen provider
-output_dir = "~/Documents/skycap" # default output directory
+output_dir = "~/Documents/skycap" # artifacts go to <output_dir>/<product-slug>/
 
 [storage]
 backend = "sqlcipher"             # "sqlcipher" (default, encrypted) or "sqlite"
@@ -268,6 +274,7 @@ Skycap starts an ephemeral Codex thread per request and sends its saved conversa
 ### Project config: `.skycaprc`
 
 Created by `skycap init` in a project directory. Links the directory to a Skycap product.
+New project configs inherit the global output location. To override it, set `output.docs` as below. Remove or empty an existing `output.docs` to inherit the global setting again.
 
 ```toml
 product = "my-product"

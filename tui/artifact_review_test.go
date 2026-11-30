@@ -53,7 +53,7 @@ func TestArtifactRegistrationUsesExternalNormalizedReference(t *testing.T) {
 	app.ctx.ProductSlug = "app"
 	app.ctx.FeatureSlug = "export"
 	docs := t.TempDir()
-	app.projectCfg = &config.ProjectConfig{Directory: docs, Output: config.ProjectOutputConfig{Docs: docs}}
+	app.projectCfg = &config.ProjectConfig{Product: "app", Directory: docs, Output: config.ProjectOutputConfig{Docs: docs}}
 	path := filepath.Join(docs, "features", "export", "design.md")
 
 	result, _ := app.tryDispatchCommand(`/artifact register design "Export design" ` + path)

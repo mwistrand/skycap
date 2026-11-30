@@ -62,6 +62,7 @@ type Artifact struct {
 	Type              string
 	Title             string
 	FilePath          string
+	FileIdentity      string
 	Draft             bool
 	FileOwned         bool
 	SourceOfTruth     bool

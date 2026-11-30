@@ -221,7 +221,7 @@ func (s *SQLiteStore) ListGeneratedFiles(ctx context.Context, productID, feature
 		if inScope && file.Identity == "" {
 			continue
 		}
-		path := filepath.Join(file.Project, file.Docs, file.Path)
+		path := filepath.Join(file.Directory.BasePath(), file.Path)
 		id, ok := currentIDs[path]
 		if !ok {
 			id = file.CurrentIdentity()

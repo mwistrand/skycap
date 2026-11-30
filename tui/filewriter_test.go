@@ -85,6 +85,122 @@ func TestResolveArtifactBasePath(t *testing.T) {
 	}
 }
 
+func TestArtifactOutputPrecedence(t *testing.T) {
+	cwd, project, global := testOutput(t, t.TempDir()).Project, testOutput(t, t.TempDir()).Project, testOutput(t, t.TempDir()).Project
+	t.Chdir(cwd)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectConfig := func(product, docs string) *config.ProjectConfig {
+		return &config.ProjectConfig{Product: product, Directory: project, Output: config.ProjectOutputConfig{Docs: docs}}
+	}
+	for _, tc := range []struct {
+		name    string
+		project *config.ProjectConfig
+		global  string
+		want    string
+	}{
+		{"fallback", nil, "", filepath.Join(cwd, "docs", "myapp")},
+		{"project fallback", projectConfig("myapp", ""), "", filepath.Join(project, "docs", "myapp")},
+		{"global absolute", nil, global, filepath.Join(global, "myapp")},
+		{"global relative", nil, "artifacts", filepath.Join(cwd, "artifacts", "myapp")},
+		{"global project relative", projectConfig("myapp", ""), "artifacts", filepath.Join(project, "artifacts", "myapp")},
+		{"global outside project", projectConfig("myapp", ""), global, filepath.Join(global, "myapp")},
+		{"project override", projectConfig("myapp", "custom"), global, filepath.Join(project, "custom")},
+		{"project absolute override", projectConfig("myapp", filepath.Join(project, "custom")), global, filepath.Join(project, "custom")},
+		{"other product", projectConfig("other", "custom"), global, filepath.Join(global, "myapp")},
+		{"other product relative", projectConfig("other", "custom"), "artifacts", filepath.Join(cwd, "artifacts", "myapp")},
+		{"home expansion", nil, "~/Documents/skycap", filepath.Join(home, "Documents", "skycap", "myapp")},
+		{"home only", nil, "~", filepath.Join(home, "myapp")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &App{
+				ctx:        &config.AppContext{ProductSlug: "myapp"},
+				projectCfg: tc.project,
+				globalCfg:  &config.GlobalConfig{Defaults: config.DefaultsConfig{OutputDir: tc.global}},
+			}
+			output, err := app.artifactOutput()
+			if err != nil || output.BasePath() != tc.want {
+				t.Fatalf("output = %+v, %v; want %s", output, err, tc.want)
+			}
+			wantProject := cwd
+			if tc.project != nil && tc.project.Product == "myapp" {
+				wantProject = project
+			}
+			if output.Project != wantProject {
+				t.Fatalf("checkout = %s, want %s", output.Project, wantProject)
+			}
+		})
+	}
+}
+
+func TestGlobalOutputRejectsInvalidProductSlug(t *testing.T) {
+	for _, slug := range []string{"../escape", ".", "/absolute", "nested/product"} {
+		app := &App{
+			ctx:       &config.AppContext{ProductSlug: slug},
+			globalCfg: &config.GlobalConfig{Defaults: config.DefaultsConfig{OutputDir: t.TempDir()}},
+		}
+		if _, err := app.artifactOutput(); err == nil {
+			t.Fatalf("accepted product slug %q", slug)
+		}
+	}
+}
+
+func TestGlobalOutputGenerationExportAndReset(t *testing.T) {
+	project, global := testOutput(t, t.TempDir()).Project, testOutput(t, t.TempDir()).Project
+	t.Chdir(project)
+	app := newTestApp(t)
+	setupCompleteProduct(t, app)
+	app.projectCfg = &config.ProjectConfig{Product: "skycap", Directory: project}
+	app.globalCfg = &config.GlobalConfig{Defaults: config.DefaultsConfig{OutputDir: filepath.Join(global, "new", "artifacts")}}
+	result, _ := app.tryDispatchCommand("/generate prd")
+	if result.Err != nil || result.Generation == nil {
+		t.Fatalf("generate: %+v", result)
+	}
+	app.generation = result.Generation
+	msg := app.completeGenerationCmd("global product PRD")().(generationCompletedMsg)
+	wantPath := filepath.Join(global, "new", "artifacts", "skycap", "product.prd.md")
+	if msg.err != nil || msg.path != wantPath || !strings.Contains(result.ChatMessages[0].Content, wantPath) {
+		t.Fatalf("generation: %+v, progress %+v; want %s", msg, result.ChatMessages, wantPath)
+	}
+	result, _ = app.tryDispatchCommand(`/artifact register design "Design" ` + filepath.Join(filepath.Dir(wantPath), "design.md"))
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	p, err := app.store.GetProduct(ctx(), "skycap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifacts, err := app.store.ListArtifacts(ctx(), p.ID, nil)
+	if err != nil || len(artifacts) != 2 {
+		t.Fatalf("artifacts = %+v, %v", artifacts, err)
+	}
+	for _, artifact := range artifacts {
+		if artifact.Type == "design" && artifact.FilePath != "design.md" {
+			t.Fatalf("registered reference = %q, want design.md", artifact.FilePath)
+		}
+	}
+	// Export and reset must use the recorded location after settings and cwd change.
+	app.globalCfg.Defaults.OutputDir = t.TempDir()
+	t.Chdir(t.TempDir())
+	exported := t.TempDir()
+	result, _ = app.tryDispatchCommand("/export markdown " + exported)
+	if result.Err != nil || !strings.Contains(result.ChatMessages[0].Content, "Exported 1 artifact(s)") {
+		t.Fatalf("export: %+v", result)
+	}
+	if data, err := os.ReadFile(filepath.Join(exported, "product.prd.md")); err != nil || string(data) != "global product PRD" {
+		t.Fatalf("exported content = %q, %v", data, err)
+	}
+	result, _ = app.tryDispatchCommand("/reset skycap confirm")
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if _, err := os.Stat(wantPath); !os.IsNotExist(err) {
+		t.Fatalf("generated file survived reset: %v", err)
+	}
+}
+
 func TestWriteArtifact(t *testing.T) {
 	dir := t.TempDir()
 	content := "Hello world this is a test of writing artifacts."

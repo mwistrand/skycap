@@ -222,7 +222,12 @@ func runInit(cmd *cobra.Command, args []string) error {
 	}
 
 	defaultDocs := fmt.Sprintf("./docs/%s", slug)
-	fmt.Printf("Output directory [%s]: ", defaultDocs)
+	if globalCfg.Defaults.OutputDir != "" {
+		defaultDocs = ""
+		fmt.Printf("Project output directory [inherit %s]: ", filepath.Join(globalCfg.Defaults.OutputDir, slug))
+	} else {
+		fmt.Printf("Output directory [%s]: ", defaultDocs)
+	}
 
 	docsDir, _ := stdin.ReadString('\n')
 	docsDir = strings.TrimSpace(docsDir)
@@ -238,9 +243,11 @@ func runInit(cmd *cobra.Command, args []string) error {
 	cfg := &config.ProjectConfig{
 		Product: slug,
 		Output: config.ProjectOutputConfig{
-			Docs:    docsDir,
-			Stories: docsDir + "/stories",
+			Docs: docsDir,
 		},
+	}
+	if docsDir != "" {
+		cfg.Output.Stories = filepath.Join(docsDir, "stories")
 	}
 
 	if err := config.WriteProjectConfig(cwd, cfg); err != nil {

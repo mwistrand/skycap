@@ -875,7 +875,7 @@ func (a *App) completeGenerationCmd(content string) tea.Cmd {
 			return generationCompletedMsg{failedAt: "record", err: err}
 		}
 		return generationCompletedMsg{
-			path:      filepath.Join(file.Project, file.Docs, file.Path),
+			path:      filepath.Join(file.Directory.BasePath(), file.Path),
 			wordCount: len(strings.Fields(content)),
 		}
 	}

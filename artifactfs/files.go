@@ -10,20 +10,30 @@ import (
 	"strings"
 )
 
-// Directory identifies a project and its output subtree independently of the launch directory.
+// Directory identifies a checkout and its output independently of the launch directory.
 type Directory struct {
 	Project string
-	Docs    string
+	Docs    string // project-relative output, or an absolute global output path
+}
+
+func (d Directory) BasePath() string {
+	if filepath.IsAbs(d.Docs) {
+		return d.Docs
+	}
+	return filepath.Join(d.Project, d.Docs)
 }
 
 func (d Directory) Open(create bool) (*os.Root, error) {
-	if !filepath.IsAbs(d.Project) || !filepath.IsLocal(d.Docs) {
-		return nil, fmt.Errorf("artifact output must be inside the project directory")
+	if !filepath.IsAbs(d.Project) || (!filepath.IsLocal(d.Docs) && !filepath.IsAbs(d.Docs)) {
+		return nil, fmt.Errorf("invalid artifact output directory")
 	}
-	volume := filepath.VolumeName(d.Project) + string(filepath.Separator)
+	volume := filepath.VolumeName(d.BasePath()) + string(filepath.Separator)
 	root, err := os.OpenRoot(volume)
 	if err != nil {
 		return nil, err
+	}
+	if filepath.IsAbs(d.Docs) {
+		return openDirs(root, strings.TrimPrefix(filepath.Clean(d.Docs), volume), create)
 	}
 	project, err := openDirs(root, strings.TrimPrefix(filepath.Clean(d.Project), volume), false)
 	if err != nil {
@@ -153,14 +163,22 @@ func (f File) OpenParent() (*os.Root, error) {
 }
 
 // OpenRegular opens the recorded location for reading and checks the opened
-// file against the directory entry without following a replacement link.
+// file against the directory entry and any supplied identity without following links.
 func (f File) OpenRegular() (*os.File, error) {
 	parent, err := f.OpenParent()
 	if err != nil {
 		return nil, err
 	}
 	defer parent.Close()
-	return openRegular(parent, filepath.Base(f.Path))
+	file, err := openRegular(parent, filepath.Base(f.Path))
+	if err != nil {
+		return nil, err
+	}
+	if f.Identity != "" && fileIdentity(file) != f.Identity {
+		file.Close()
+		return nil, fmt.Errorf("artifact file %q no longer matches the recorded generation — regenerate it before exporting", f.Path)
+	}
+	return file, nil
 }
 
 func openRegular(parent *os.Root, name string) (*os.File, error) {

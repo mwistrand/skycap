@@ -54,6 +54,7 @@ func (s *SQLiteStore) recordArtifact(ctx context.Context, productID string, feat
 		Type:         artifactType,
 		Title:        title,
 		FilePath:     file.Path,
+		FileIdentity: file.Identity,
 		Directory:    file.Directory,
 		Draft:        isDraft,
 		FileOwned:    fileOwned,
@@ -70,12 +71,12 @@ func (s *SQLiteStore) ListArtifacts(ctx context.Context, productID string, featu
 
 	if featureID != nil {
 		rows, err = s.db.QueryContext(ctx,
-			`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, project_dir, docs_dir, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
+			`SELECT id, product_id, feature_id, type, title, file_path, file_identity, draft, file_owned, project_dir, docs_dir, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
 			 FROM artifacts WHERE product_id = ? AND feature_id = ? ORDER BY generated_at, rowid`, productID, *featureID,
 		)
 	} else {
 		rows, err = s.db.QueryContext(ctx,
-			`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, project_dir, docs_dir, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
+			`SELECT id, product_id, feature_id, type, title, file_path, file_identity, draft, file_owned, project_dir, docs_dir, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
 			 FROM artifacts WHERE product_id = ? AND feature_id IS NULL ORDER BY generated_at, rowid`, productID,
 		)
 	}
@@ -87,7 +88,7 @@ func (s *SQLiteStore) ListArtifacts(ctx context.Context, productID string, featu
 	var artifacts []Artifact
 	for rows.Next() {
 		var a Artifact
-		if err := rows.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.Draft, &a.FileOwned, &a.Directory.Project, &a.Directory.Docs, &a.SourceOfTruth, &a.ReviewStatus, &a.ReviewReason, &a.ProposedRevision, &a.StakeholderUpdate, &a.GeneratedAt, &a.UpdatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.FileIdentity, &a.Draft, &a.FileOwned, &a.Directory.Project, &a.Directory.Docs, &a.SourceOfTruth, &a.ReviewStatus, &a.ReviewReason, &a.ProposedRevision, &a.StakeholderUpdate, &a.GeneratedAt, &a.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan artifact: %w", err)
 		}
 		artifacts = append(artifacts, a)

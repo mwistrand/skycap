@@ -193,13 +193,19 @@ func TestResetSelectsOnlyExclusivelyOwnedFilesWithLocations(t *testing.T) {
 	if _, err := s.RecordGeneratedArtifact(ctx, other.ID, nil, "prd", "PRD", shared, false); err != nil {
 		t.Fatal(err)
 	}
+	global := file
+	global.Project = t.TempDir()
+	global.Docs = file.Directory.BasePath()
+	if _, err := s.RecordGeneratedArtifact(ctx, other.ID, nil, "prd", "Global PRD", global, false); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.RecordArtifact(ctx, p.ID, nil, "legacy", "Legacy", "old.md"); err != nil {
 		t.Fatal(err)
 	}
 	if files, err := s.ListGeneratedFiles(ctx, p.ID, ""); err != nil || len(files) != 0 {
 		t.Fatalf("single-product reset: %v, %v", files, err)
 	}
-	if files, err := s.ListGeneratedFiles(ctx, "", ""); err != nil || len(files) != 1 || files[0] != file {
+	if files, err := s.ListGeneratedFiles(ctx, "", ""); err != nil || len(files) != 1 || files[0].Directory.BasePath() != file.Directory.BasePath() || files[0].Path != file.Path || files[0].Identity != file.Identity {
 		t.Fatalf("global reset: %v, %v", files, err)
 	}
 }

@@ -74,13 +74,13 @@ func (s *SQLiteStore) GetCheckoutStories(ctx context.Context, productID, feature
 
 func (s *SQLiteStore) getArtifactByType(ctx context.Context, productID string, featureID *string, artifactType string, projectDir *string) (*Artifact, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, project_dir, docs_dir, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
+		`SELECT id, product_id, feature_id, type, title, file_path, file_identity, draft, file_owned, project_dir, docs_dir, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
 		 FROM artifacts WHERE product_id = ? AND feature_id IS ? AND type = ? AND draft = 0 AND file_owned = 1
 		 AND (? IS NULL OR project_dir = ?) ORDER BY generated_at DESC, rowid DESC LIMIT 1`,
 		productID, featureID, artifactType, projectDir, projectDir)
 
 	var a Artifact
-	err := row.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.Draft, &a.FileOwned, &a.Directory.Project, &a.Directory.Docs, &a.SourceOfTruth, &a.ReviewStatus, &a.ReviewReason, &a.ProposedRevision, &a.StakeholderUpdate, &a.GeneratedAt, &a.UpdatedAt)
+	err := row.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.FileIdentity, &a.Draft, &a.FileOwned, &a.Directory.Project, &a.Directory.Docs, &a.SourceOfTruth, &a.ReviewStatus, &a.ReviewReason, &a.ProposedRevision, &a.StakeholderUpdate, &a.GeneratedAt, &a.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
