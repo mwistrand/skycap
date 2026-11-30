@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/mwistrand/skycap/artifactfs"
 	"github.com/mwistrand/skycap/config"
 	"github.com/mwistrand/skycap/db"
 	"github.com/spf13/cobra"
@@ -73,12 +74,15 @@ func resetAll(ctx context.Context, store db.Store) error {
 		return nil
 	}
 
-	files, _ := store.ListAllArtifactFiles(ctx)
+	files, err := store.ListGeneratedFiles(ctx, "", "")
+	if err != nil {
+		return err
+	}
 	if err := store.DeleteAll(ctx); err != nil {
 		return fmt.Errorf("reset: %w", err)
 	}
 
-	removed := removeFiles(files)
+	removed, cleanupErr := artifactfs.RemoveVerifiedFiles(files)
 
 	// Clear persisted context since it may reference deleted data.
 	if err := config.SaveContext(&config.AppContext{}); err != nil {
@@ -90,7 +94,7 @@ func resetAll(ctx context.Context, store db.Store) error {
 		fmt.Printf(" Removed %d artifact file(s).", removed)
 	}
 	fmt.Println()
-	return nil
+	return cleanupErr
 }
 
 func resetProduct(ctx context.Context, store db.Store, slug string) error {
@@ -108,12 +112,15 @@ func resetProduct(ctx context.Context, store db.Store, slug string) error {
 		return nil
 	}
 
-	files, _ := store.ListProductArtifactFiles(ctx, p.ID)
+	files, err := store.ListGeneratedFiles(ctx, p.ID, "")
+	if err != nil {
+		return err
+	}
 	if err := store.DeleteProduct(ctx, slug); err != nil {
 		return fmt.Errorf("delete product: %w", err)
 	}
 
-	removed := removeFiles(files)
+	removed, cleanupErr := artifactfs.RemoveVerifiedFiles(files)
 
 	// Clear context if the deleted product was the active one.
 	savedCtx, _ := config.ResolveContext()
@@ -128,7 +135,7 @@ func resetProduct(ctx context.Context, store db.Store, slug string) error {
 		fmt.Printf(" Removed %d artifact file(s).", removed)
 	}
 	fmt.Println()
-	return nil
+	return cleanupErr
 }
 
 func resetFeature(ctx context.Context, store db.Store, productSlug, featureSlug string) error {
@@ -154,12 +161,15 @@ func resetFeature(ctx context.Context, store db.Store, productSlug, featureSlug 
 		return nil
 	}
 
-	files, _ := store.ListFeatureArtifactFiles(ctx, f.ID)
+	files, err := store.ListGeneratedFiles(ctx, p.ID, f.ID)
+	if err != nil {
+		return err
+	}
 	if err := store.DeleteFeature(ctx, p.ID, featureSlug); err != nil {
 		return fmt.Errorf("delete feature: %w", err)
 	}
 
-	removed := removeFiles(files)
+	removed, cleanupErr := artifactfs.RemoveVerifiedFiles(files)
 
 	// Clear feature from context if it was the active one.
 	savedCtx, _ := config.ResolveContext()
@@ -176,7 +186,7 @@ func resetFeature(ctx context.Context, store db.Store, productSlug, featureSlug 
 		fmt.Printf(" Removed %d artifact file(s).", removed)
 	}
 	fmt.Println()
-	return nil
+	return cleanupErr
 }
 
 func confirmAction() bool {
@@ -187,14 +197,4 @@ func confirmAction() bool {
 		return false
 	}
 	return strings.TrimSpace(strings.ToLower(line)) == "y"
-}
-
-func removeFiles(paths []string) int {
-	removed := 0
-	for _, p := range paths {
-		if err := os.Remove(p); err == nil {
-			removed++
-		}
-	}
-	return removed
 }

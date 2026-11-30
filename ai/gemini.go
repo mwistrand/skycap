@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/mwistrand/skycap/internal/httpclient"
 )
 
 const (
@@ -39,6 +41,7 @@ func NewGeminiClient(apiKey, model string) *GeminiClient {
 		baseURL:   DefaultGeminiBaseURL,
 		modelsURL: "https://generativelanguage.googleapis.com/v1beta/models",
 		httpClient: &http.Client{
+			CheckRedirect: httpclient.SameOriginRedirect,
 			Transport: &http.Transport{
 				DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 				ResponseHeaderTimeout: 30 * time.Second,

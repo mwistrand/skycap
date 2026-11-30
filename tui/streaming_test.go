@@ -333,6 +333,7 @@ func TestHandleStreamToken_GenerationSkipsCheckpoint(t *testing.T) {
 	app.generation = &GenerationMeta{
 		ArtifactType: "prd",
 		BasePath:     tmp,
+		Directory:    testOutput(t, tmp),
 		RelativePath: "product.prd.md",
 		Title:        "PRD",
 		ProductID:    p.ID,

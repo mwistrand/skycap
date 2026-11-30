@@ -15,6 +15,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mwistrand/skycap/config"
 	"github.com/mwistrand/skycap/db"
+	"github.com/mwistrand/skycap/internal/terminal"
 	"github.com/mwistrand/skycap/tui"
 	"github.com/spf13/cobra"
 )
@@ -24,9 +25,10 @@ var version = "0.0.1"
 // NewRootCmd builds the top-level cobra command for skycap.
 func NewRootCmd() *cobra.Command {
 	root := &cobra.Command{
-		Use:   "skycap",
-		Short: "Terminal-based product management assistant",
-		Long:  "Skycap guides developers from hazy product ideas to actionable artifacts.",
+		SilenceErrors: true,
+		Use:           "skycap",
+		Short:         "Terminal-based product management assistant",
+		Long:          "Skycap guides developers from hazy product ideas to actionable artifacts.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runTUI()
 		},
@@ -75,7 +77,10 @@ func runTUI() error {
 		return fmt.Errorf("resolve context: %w", err)
 	}
 
-	projectCfg, _, _ := config.FindProjectConfig("")
+	projectCfg, _, err := config.FindProjectConfig("")
+	if err != nil {
+		return err
+	}
 
 	// bgCtx scopes background AI/DB calls the TUI kicks off (recap,
 	// auto-checkpoint, async summary persist). Cancelling on return
@@ -187,7 +192,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 	if len(products) > 0 {
 		fmt.Println("Existing products:")
 		for i, p := range products {
-			fmt.Printf("  %d. %s (%s)\n", i+1, p.Name, p.Slug)
+			fmt.Printf("  %d. %s (%s)\n", i+1, terminal.Text(p.Name), terminal.Text(p.Slug))
 		}
 		fmt.Printf("  %d. Create new\n", len(products)+1)
 		fmt.Print("\nChoice: ")

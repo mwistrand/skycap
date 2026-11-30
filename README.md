@@ -14,6 +14,8 @@ Skycap can't possibly compensate for an expert product manager. But it aims to b
 
 ## Build
 
+Building Skycap requires Go 1.27.4 or newer.
+
 ```sh
 make build            # builds bin/skycap (SQLCipher, requires CGO)
 make install          # installs to $GOPATH/bin (SQLCipher, requires CGO)
@@ -131,18 +133,18 @@ Once intake is complete, generate artifacts with `/generate <type>`. Feature spe
 
 Product-level artifacts require completed product intake. Feature-level artifacts also require a completed feature intake and an active feature (`/feature open <slug>`).
 
-Generated files are written to the output directory configured in `.skycaprc` (defaults to `./docs/<product-slug>/`). Product artifacts are written as `product.<type>.md`; feature artifacts go under `features/<slug>/<type>.md`.
+When a checkout has a `.skycaprc`, generation requires its product to be active and writes inside that checkout. Its `output.docs` setting selects a directory within that project and defaults to `./docs/<product-slug>/`. Skycap requires real directories along the artifact output path. Use `/export markdown <path>` to copy artifacts elsewhere. Product artifacts are written as `product.<type>.md`; feature artifacts go under `features/<slug>/<type>.md`.
 
 ### Artifact review
 
-Register an existing design or implementation with `/artifact register`, then mark the current source of truth with `/artifact source <id>`. Registered paths are external references: reset never deletes them, and Markdown export skips them. Changes to linked evidence or decisions flag affected documents without overwriting their files. Use `/artifact show` to inspect the reason, proposed revision, or stakeholder update draft, and `/artifact resolve <id>` after review.
+Register an existing design or implementation with `/artifact register`, then mark the current source of truth with `/artifact source <id>`. Reset removes a generated file only when its recorded filesystem identity still matches and every record that owns its location is included in the reset. Files generated before schema 15, or on filesystems that cannot supply a durable identity, stay on disk after reset. Registered paths are external references: reset never deletes them, and Markdown export skips them. Changes to linked evidence or decisions flag affected documents without overwriting their files. Use `/artifact show` to inspect the reason, proposed revision, or stakeholder update draft, and `/artifact resolve <id>` after review.
 
 ### Exporting artifacts
 
 Export generated artifacts with `/export`:
 
-- **`/export jira`** pushes stories to Jira as issues. Requires an active feature with generated stories, Jira credentials in `config.toml` under `[integrations.jira]`, and a `jira_project_key` in `.skycaprc`. Previously pushed stories are updated in place; new stories create new issues.
-- **`/export markdown [path]`** copies all artifacts for the current product (and active feature, if set) to a target directory. Defaults to `.` if no path is given.
+- **`/export jira`** pushes stories to Jira as issues. Requires an active feature with finalized stories generated in this checkout, Jira credentials in `config.toml` under `[integrations.jira]`, and a `jira_project_key` in the active product’s `.skycaprc`. Remote Jira servers require HTTPS. Previously pushed stories are updated in place; new stories create new issues.
+- **`/export markdown [path]`** copies all artifacts for the current product (and active feature, if set) to a target directory. When several generations share a destination, the newest one is exported. Regenerate artifacts from before schema 14 to record their source before exporting. The destination defaults to `.`.
 
 ## Configuration
 

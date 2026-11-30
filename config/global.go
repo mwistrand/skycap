@@ -1,9 +1,11 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -149,14 +151,38 @@ func loadGlobalFrom(dir string) (*GlobalConfig, error) {
 	}
 	cfg.path = filepath.Join(dir, "config.toml")
 
-	if _, err := os.Stat(cfg.path); os.IsNotExist(err) {
-		return cfg, nil
+	file, err := os.Open(cfg.path)
+	if os.IsNotExist(err) {
+		if _, entryErr := os.Lstat(cfg.path); os.IsNotExist(entryErr) {
+			return cfg, nil
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open global config: %w", err)
+	}
+	defer file.Close()
+	if runtime.GOOS != "windows" {
+		info, err := file.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("expected a regular global config at %s", cfg.path)
+		}
+		if info.Mode().Perm()&0077 != 0 {
+			if err := file.Chmod(info.Mode().Perm() & 0700); err != nil {
+				return nil, fmt.Errorf("restrict permissions on global config: %w", err)
+			}
+		}
 	}
 
-	if _, err := toml.DecodeFile(cfg.path, cfg); err != nil {
-		return nil, fmt.Errorf("read config: %w", err)
+	if _, err := toml.NewDecoder(file).Decode(cfg); err != nil {
+		var syntax toml.ParseError
+		if errors.As(err, &syntax) {
+			return nil, fmt.Errorf("invalid TOML in %s at line %d", cfg.path, syntax.Position.Line)
+		}
+		return nil, fmt.Errorf("invalid settings in global config %s", cfg.path)
 	}
-
 	return cfg, nil
 }
 
@@ -170,17 +196,16 @@ func (c *GlobalConfig) Save() error {
 	if err := os.MkdirAll(filepath.Dir(c.path), 0700); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
 	}
-	f, err := os.Create(c.path)
+	if _, err := os.Lstat(c.path); os.IsNotExist(err) {
+		return writeConfig(c.path, c)
+	} else if err != nil {
+		return err
+	}
+	path, err := filepath.EvalSymlinks(c.path)
 	if err != nil {
-		return fmt.Errorf("create config file: %w", err)
+		return fmt.Errorf("resolve global config: %w", err)
 	}
-	defer f.Close()
-
-	enc := toml.NewEncoder(f)
-	if err := enc.Encode(c); err != nil {
-		return fmt.Errorf("write config: %w", err)
-	}
-	return nil
+	return writeConfig(path, c)
 }
 
 // ResolveProvider returns the configured AI provider ("anthropic", "codex", "gemini", or "ollama").

@@ -4,8 +4,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Backend identifies which database driver the factory should open.
@@ -49,7 +51,12 @@ func New(cfg Config) (*sql.DB, Store, error) {
 	)
 	switch cfg.Backend {
 	case BackendSQLite:
-		d, err = OpenSQLite(cfg.Path)
+		var filename string
+		filename, err = databaseURI(cfg.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+		d, err = OpenSQLite(filename)
 	case BackendSQLCipher:
 		if cfg.Key == "" {
 			return nil, nil, errors.New("db: sqlcipher backend requires an encryption key")
@@ -73,6 +80,25 @@ func New(cfg Config) (*sql.DB, Store, error) {
 	}
 
 	return d, NewSQLiteStore(d), nil
+}
+
+// databaseURI keeps filename punctuation out of SQLite and driver option parsing.
+func databaseURI(path string) (string, error) {
+	if path == ":memory:" {
+		return path, nil
+	}
+	if strings.IndexByte(path, 0) >= 0 {
+		return "", errors.New("invalid database filename")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	name := filepath.ToSlash(abs)
+	if !strings.HasPrefix(name, "/") {
+		name = "/" + name
+	}
+	return (&url.URL{Scheme: "file", Path: name}).String(), nil
 }
 
 // backupBeforeMigrate snapshots the database before pending migrations

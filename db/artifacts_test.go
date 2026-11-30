@@ -2,8 +2,12 @@ package db
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mwistrand/skycap/artifactfs"
 )
 
 func TestRecordAndListArtifacts(t *testing.T) {
@@ -145,5 +149,57 @@ func TestExternalArtifactsAreNotOwnedOrCleaned(t *testing.T) {
 	}
 	if len(files) != 1 || files[0] != "product.prd.md" {
 		t.Fatalf("owned files = %v", files)
+	}
+}
+
+func TestResetSelectsOnlyExclusivelyOwnedFilesWithLocations(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	p, err := s.CreateProduct(ctx, "one", "One", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateProduct(ctx, "two", "Two", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := artifactfs.File{Directory: artifactfs.Directory{Project: project, Docs: "module/docs"}, Path: "product.prd.md"}
+	root, err := file.Directory.Open(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	file.Identity, err = artifactfs.WriteGenerated(root, file.Path, "shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Identity == "" {
+		t.Skip("filesystem does not supply a durable identity")
+	}
+	if _, err := s.RecordGeneratedArtifact(ctx, p.ID, nil, "prd", "PRD", file, false); err != nil {
+		t.Fatal(err)
+	}
+	shared := file
+	shared.Project = filepath.Join(project, "module")
+	shared.Docs = "docs"
+	shared.Identity = "" // schema 14 still protects its current location
+	if _, err := os.Stat(filepath.Join(shared.Project, "DOCS")); err == nil {
+		shared.Docs = "DOCS" // an alias on a case-insensitive volume
+	}
+	if _, err := s.RecordGeneratedArtifact(ctx, other.ID, nil, "prd", "PRD", shared, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordArtifact(ctx, p.ID, nil, "legacy", "Legacy", "old.md"); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := s.ListGeneratedFiles(ctx, p.ID, ""); err != nil || len(files) != 0 {
+		t.Fatalf("single-product reset: %v, %v", files, err)
+	}
+	if files, err := s.ListGeneratedFiles(ctx, "", ""); err != nil || len(files) != 1 || files[0] != file {
+		t.Fatalf("global reset: %v, %v", files, err)
 	}
 }

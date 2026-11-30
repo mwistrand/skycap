@@ -44,8 +44,7 @@ type checkpointSavedMsg struct {
 // DB record. failedAt distinguishes which stage failed ("write" or
 // "record"); empty on success.
 type generationCompletedMsg struct {
-	basePath  string
-	relPath   string
+	path      string
 	wordCount int
 	failedAt  string
 	err       error

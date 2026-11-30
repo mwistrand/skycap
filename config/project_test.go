@@ -119,3 +119,23 @@ func TestProjectConfigRoundTrip(t *testing.T) {
 		t.Errorf("Stories = %q, want %q", loaded.Output.Stories, original.Output.Stories)
 	}
 }
+
+func TestProjectConfigStaysInProject(t *testing.T) {
+	project := t.TempDir()
+	source := filepath.Join(t.TempDir(), "other.toml")
+	if err := os.WriteFile(source, []byte("product='other'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(source, filepath.Join(project, skycaprcFile)); err != nil {
+		t.Skip(err)
+	}
+	if _, _, err := FindProjectConfig(project); err == nil {
+		t.Fatal("loaded an outside config")
+	}
+	if err := WriteProjectConfig(project, &ProjectConfig{Product: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(source); err != nil || string(got) != "product='other'\n" {
+		t.Fatal("modified outside config")
+	}
+}

@@ -1,0 +1,169 @@
+package artifactfs
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestSavedProjectRejectsReplacementLink(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(parent, "other")
+	if err := os.Mkdir(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(parent, "project")
+	if err := os.Symlink("other", path); err != nil {
+		t.Skip(err)
+	}
+	dir := Directory{Project: path, Docs: "docs"}
+	if root, err := dir.Open(true); err == nil {
+		root.Close()
+		t.Fatal("followed replacement project link")
+	}
+	if _, err := os.Stat(filepath.Join(other, "docs")); !os.IsNotExist(err) {
+		t.Fatal("modified unrelated project")
+	}
+}
+
+func TestResetRejectsRelinkedOutputWithinProject(t *testing.T) {
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := Directory{Project: project, Docs: "docs"}
+	root, err := dir.Open(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	identity, err := WriteGenerated(root, "other/note.md", "keep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity == "" {
+		t.Skip("filesystem does not supply a durable identity")
+	}
+	if err := root.Symlink("other", "original"); err != nil {
+		t.Skip(err)
+	}
+	if n := RemoveFiles([]File{{Directory: dir, Path: "original/note.md", Identity: identity}}); n != 0 {
+		t.Fatal("removed a file through a replaced directory")
+	}
+	if data, err := root.ReadFile("other/note.md"); err != nil || string(data) != "keep" {
+		t.Fatal("unrelated file was changed")
+	}
+}
+
+func TestResetVerifiesOriginalFileIdentity(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(base, "checkout")
+	if err := os.Mkdir(checkout, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := File{Directory: Directory{Project: checkout, Docs: "docs"}, Path: "note.md"}
+	root, err := file.Directory.Open(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Identity, err = WriteGenerated(root, file.Path, "same content")
+	root.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Identity == "" {
+		t.Skip("filesystem does not supply a durable identity")
+	}
+	if err := os.Rename(checkout, filepath.Join(base, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(checkout, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, err = file.Directory.Open(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := Write(root, file.Path, "same content"); err != nil {
+		t.Fatal(err)
+	}
+	if n := RemoveFiles([]File{file}); n != 0 {
+		t.Fatal("removed a replacement checkout's file")
+	}
+	if data, err := root.ReadFile(file.Path); err != nil || string(data) != "same content" {
+		t.Fatalf("replacement file changed: %q, %v", data, err)
+	}
+	file.Identity = ""
+	if n := RemoveFiles([]File{file}); n != 0 {
+		t.Fatal("removed an unverified schema 14 file")
+	}
+}
+
+func TestWritePreservesExistingMarkdownMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix access modes")
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.WriteFile("team.md", []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Chmod("team.md", 0664); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(root, "team.md", "new"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := root.Stat("team.md")
+	if err != nil || info.Mode().Perm() != 0664 {
+		t.Fatalf("export permissions: %v, %v", info, err)
+	}
+}
+
+func TestResetRestoresClaimedReplacementWithoutClobberingNewSave(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, occupied := range []bool{false, true} {
+		const claimed = ".skycap-reset-test"
+		if err := Write(root, claimed, "replacement"); err != nil {
+			t.Fatal(err)
+		}
+		if occupied {
+			if err := Write(root, "note.md", "latest save"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		removed, err := removeClaimed(root, claimed, "note.md", "previous file identity")
+		if occupied && (err == nil || !strings.Contains(err.Error(), claimed)) || !occupied && err != nil {
+			t.Fatalf("unexpected recovery message: %v", err)
+		}
+		if removed {
+			t.Fatal("reset counted a replacement file as removed")
+		}
+		recovered := "note.md"
+		if occupied {
+			recovered = claimed
+			if data, err := root.ReadFile("note.md"); err != nil || string(data) != "latest save" {
+				t.Fatalf("overwrote concurrent save: %q, %v", data, err)
+			}
+		}
+		if data, err := root.ReadFile(recovered); err != nil || string(data) != "replacement" {
+			t.Fatalf("lost raced replacement: %q, %v", data, err)
+		}
+	}
+}

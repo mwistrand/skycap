@@ -3,6 +3,9 @@ package db
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+
+	"github.com/mwistrand/skycap/artifactfs"
 )
 
 // DeleteProduct removes a product and all related data.
@@ -194,4 +197,51 @@ func scanPaths(rows interface {
 		paths = append(paths, p)
 	}
 	return paths, rows.Err()
+}
+
+// ListGeneratedFiles excludes locations still referenced outside the reset scope.
+// Compare current file identities too, since multiple paths can refer to one file.
+func (s *SQLiteStore) ListGeneratedFiles(ctx context.Context, productID, featureID string) ([]artifactfs.File, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT project_dir, docs_dir, file_path, file_identity,
+		(? = '' OR product_id = ?) AND (? = '' OR feature_id IS ?) AS in_scope
+		FROM artifacts WHERE file_owned = 1 AND project_dir != ''`, productID, productID, featureID, featureID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	currentIDs := make(map[string]string)
+	protected := make(map[string]bool)
+	candidates := make(map[string]artifactfs.File)
+	for rows.Next() {
+		var file artifactfs.File
+		var inScope bool
+		if err := rows.Scan(&file.Project, &file.Docs, &file.Path, &file.Identity, &inScope); err != nil {
+			return nil, err
+		}
+		if inScope && file.Identity == "" {
+			continue
+		}
+		path := filepath.Join(file.Project, file.Docs, file.Path)
+		id, ok := currentIDs[path]
+		if !ok {
+			id = file.CurrentIdentity()
+			currentIDs[path] = id
+		}
+		if !inScope {
+			protected[id] = true
+			protected[file.Identity] = true
+		} else if id == file.Identity {
+			candidates[path] = file
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var files []artifactfs.File
+	for _, file := range candidates {
+		if !protected[file.Identity] {
+			files = append(files, file)
+		}
+	}
+	return files, nil
 }

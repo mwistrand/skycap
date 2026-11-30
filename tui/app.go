@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
-
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/google/uuid"
 	"github.com/mwistrand/skycap/ai"
+	"github.com/mwistrand/skycap/artifactfs"
 	"github.com/mwistrand/skycap/config"
 	"github.com/mwistrand/skycap/db"
 )
@@ -378,7 +378,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		default:
 			a.chatView.AddMessage(ChatMessage{
 				Role:    RoleArtifact,
-				Content: fmt.Sprintf("↳ %s/%s   %d words · generated", msg.basePath, msg.relPath, msg.wordCount),
+				Content: fmt.Sprintf("↳ %s   %d words · generated", msg.path, msg.wordCount),
 			})
 		}
 		return a, nil
@@ -854,37 +854,29 @@ func (a *App) handleToolUse(msg ToolUseMsg) (tea.Model, tea.Cmd) {
 // a.generation does not race with the in-flight write. The result is
 // surfaced as a generationCompletedMsg.
 func (a *App) completeGenerationCmd(content string) tea.Cmd {
-	gen := a.generation
-	if gen == nil || content == "" {
+	if a.generation == nil || content == "" {
 		return nil
 	}
+	gen := *a.generation
 	store := a.store
 	bgCtx := a.bgCtx
 
-	basePath := gen.BasePath
-	relPath := gen.RelativePath
-	productID := gen.ProductID
-	featureID := gen.FeatureID
-	artifactType := gen.ArtifactType
-	title := gen.Title
-
 	return func() tea.Msg {
-		wordCount, err := WriteArtifact(basePath, relPath, content)
-		if err != nil {
-			return generationCompletedMsg{
-				basePath: basePath, relPath: relPath,
-				failedAt: "write", err: err,
-			}
+		file := artifactfs.File{Directory: gen.Directory, Path: gen.RelativePath}
+		root, err := file.Directory.Open(true)
+		if err == nil {
+			file.Identity, err = artifactfs.WriteGenerated(root, file.Path, content)
+			root.Close()
 		}
-		if _, err := store.RecordArtifact(bgCtx, productID, featureID, artifactType, title, relPath, gen.Draft); err != nil {
-			return generationCompletedMsg{
-				basePath: basePath, relPath: relPath,
-				failedAt: "record", err: err,
-			}
+		if err != nil {
+			return generationCompletedMsg{failedAt: "write", err: err}
+		}
+		if _, err := store.RecordGeneratedArtifact(bgCtx, gen.ProductID, gen.FeatureID, gen.ArtifactType, gen.Title, file, gen.Draft); err != nil {
+			return generationCompletedMsg{failedAt: "record", err: err}
 		}
 		return generationCompletedMsg{
-			basePath: basePath, relPath: relPath,
-			wordCount: wordCount,
+			path:      filepath.Join(file.Project, file.Docs, file.Path),
+			wordCount: len(strings.Fields(content)),
 		}
 	}
 }

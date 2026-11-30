@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mwistrand/skycap/artifactfs"
 	"github.com/mwistrand/skycap/config"
+	"github.com/mwistrand/skycap/db"
 )
 
 // ResolveArtifactPath builds the relative file path for an artifact.
@@ -44,52 +46,61 @@ func ResolveArtifactBasePath(cfg *config.ProjectConfig, productSlug string) stri
 
 // WriteArtifact writes content to the given path, creating directories as needed.
 // Returns the word count.
-//
-// relativePath is validated to stay inside basePath: ResolveArtifactPath
-// only produces Slugify'd names today, but the same writer also serves
-// /export markdown, which copies whatever artifact.FilePath the store
-// has on file. If a future code path (import, sync from a remote) ever
-// inserts a row with `..` segments or an absolute path, the check below
-// keeps the write contained instead of silently traversing.
-func WriteArtifact(basePath string, relativePath string, content string) (int, error) {
-	fullPath, err := safeJoin(basePath, relativePath)
+func WriteArtifact(basePath, relativePath, content string) (int, error) {
+	root, err := openExportDir(basePath)
 	if err != nil {
 		return 0, err
 	}
-
-	dir := filepath.Dir(fullPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return 0, fmt.Errorf("create directory %s: %w", dir, err)
+	defer root.Close()
+	if err := artifactfs.Write(root, relativePath, content); err != nil {
+		return 0, err
 	}
-
-	if err := os.WriteFile(fullPath, []byte(content), 0644); err != nil {
-		return 0, fmt.Errorf("write file %s: %w", fullPath, err)
-	}
-
-	wordCount := len(strings.Fields(content))
-	return wordCount, nil
+	return len(strings.Fields(content)), nil
 }
 
-// safeJoin returns filepath.Join(base, rel) only when the result is
-// strictly under base. Rejects absolute relative paths and paths that
-// escape via `..`. Both inputs are resolved to absolute form via
-// filepath.Abs so a symlink-free in-tree path passes the prefix check
-// even when callers hand us relative bases (the default ./docs/<slug>
-// shape).
-func safeJoin(base, rel string) (string, error) {
-	if filepath.IsAbs(rel) {
-		return "", fmt.Errorf("artifact path %q must be relative, not absolute", rel)
+func openExportDir(path string) (*os.Root, error) {
+	if err := os.MkdirAll(path, 0755); err != nil {
+		return nil, err
 	}
-	absBase, err := filepath.Abs(base)
+	return os.OpenRoot(path + string(filepath.Separator) + ".")
+}
+
+func projectOutput(cfg *config.ProjectConfig, base string) (artifactfs.Directory, error) {
+	var project string
+	if cfg != nil {
+		project = cfg.Directory
+	}
+	if project == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return artifactfs.Directory{}, err
+		}
+		project, err = filepath.EvalSymlinks(cwd)
+		if err != nil {
+			return artifactfs.Directory{}, err
+		}
+	}
+	docs, err := config.LocalOutputDir(project, base)
+	return artifactfs.Directory{Project: project, Docs: docs}, err
+}
+
+func openArtifact(artifact *db.Artifact) (*os.File, error) {
+	if artifact.Directory.Project == "" {
+		return nil, fmt.Errorf("source directory for %s was never recorded — regenerate it before exporting", artifact.FilePath)
+	}
+	return (artifactfs.File{Directory: artifact.Directory, Path: artifact.FilePath}).OpenRegular()
+}
+
+func copyArtifact(target string, artifact *db.Artifact) error {
+	src, err := openArtifact(artifact)
 	if err != nil {
-		return "", fmt.Errorf("resolve base path: %w", err)
+		return err
 	}
-	cleaned := filepath.Join(absBase, rel)
-	// Compare against the base with a trailing separator so a sibling
-	// directory like "<base>-evil" isn't accepted as "under base".
-	prefix := absBase + string(filepath.Separator)
-	if cleaned != absBase && !strings.HasPrefix(cleaned, prefix) {
-		return "", fmt.Errorf("artifact path %q escapes base %q", rel, base)
+	defer src.Close()
+	dest, err := openExportDir(target)
+	if err != nil {
+		return err
 	}
-	return cleaned, nil
+	defer dest.Close()
+	return artifactfs.Copy(dest, artifact.FilePath, src)
 }

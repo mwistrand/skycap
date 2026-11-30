@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/mwistrand/skycap/artifactfs"
 )
 
 // Store defines all data access operations. Implementations must be safe for
@@ -45,6 +47,10 @@ type Store interface {
 	// RecordArtifact records a generated artifact for a product, optionally scoped to a feature.
 	// The optional draft flag marks an artifact as non-final.
 	RecordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string, draft ...bool) (*Artifact, error)
+	// RecordGeneratedArtifact records the directory used for generation and reset.
+	RecordGeneratedArtifact(ctx context.Context, productID string, featureID *string, artifactType, title string, file artifactfs.File, draft bool) (*Artifact, error)
+	// ListGeneratedFiles returns removable files for a reset scope. Empty IDs match all.
+	ListGeneratedFiles(ctx context.Context, productID, featureID string) ([]artifactfs.File, error)
 	// RecordExternalArtifact registers a human-owned document without taking file ownership.
 	RecordExternalArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string) (*Artifact, error)
 	// ListArtifacts returns artifacts for a product, optionally filtered by feature.
@@ -71,6 +77,7 @@ type Store interface {
 	UpdateJiraSync(ctx context.Context, issueID string) error
 	// GetArtifactByType returns a specific artifact by product, feature, and type.
 	GetArtifactByType(ctx context.Context, productID string, featureID *string, artifactType string) (*Artifact, error)
+	GetCheckoutStories(ctx context.Context, productID, featureID, projectDir string) (*Artifact, error)
 	// SetArtifactSourceOfTruth marks one artifact as the authoritative source in its scope.
 	SetArtifactSourceOfTruth(ctx context.Context, productID, artifactID string) error
 	// SetArtifactReview records a proposed revision without changing the artifact file.

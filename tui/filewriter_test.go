@@ -3,10 +3,26 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/mwistrand/skycap/artifactfs"
 	"github.com/mwistrand/skycap/config"
+	"github.com/mwistrand/skycap/db"
 )
+
+func testOutput(t *testing.T, path string) artifactfs.Directory {
+	t.Helper()
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := projectOutput(&config.ProjectConfig{Directory: canonical}, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
 
 func TestResolveArtifactPath(t *testing.T) {
 	cfg := &config.ProjectConfig{Output: config.ProjectOutputConfig{Docs: "./docs/myapp"}}
@@ -140,5 +156,88 @@ func TestWriteArtifactOverwrite(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(dir, "product.prd.md"))
 	if string(data) != "version 2" {
 		t.Errorf("content = %q, want %q", string(data), "version 2")
+	}
+}
+
+func TestProjectOutputContainment(t *testing.T) {
+	project, outside := t.TempDir(), t.TempDir()
+	cfg := &config.ProjectConfig{Directory: testOutput(t, project).Project}
+	for _, base := range []string{outside, "../elsewhere"} {
+		if _, err := projectOutput(cfg, base); err == nil {
+			t.Fatalf("accepted outside output %q", base)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(project, "linked")); err != nil {
+		t.Skip(err)
+	}
+	dir, err := projectOutput(cfg, "linked/docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root, err := dir.Open(true); err == nil {
+		root.Close()
+		t.Fatal("opened output via outside link")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "docs")); !os.IsNotExist(err) {
+		t.Fatal("outside directory was modified")
+	}
+}
+
+func TestArtifactLinkCannotRedirectReadOrOverwrite(t *testing.T) {
+	app, _ := setupExportApp(t)
+	outside := filepath.Join(t.TempDir(), "original")
+	if err := os.WriteFile(outside, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	name := "product.prd.md"
+	base := app.projectCfg.Output.Docs
+	if err := os.Symlink(outside, filepath.Join(base, name)); err != nil {
+		t.Skip(err)
+	}
+	if f, err := openArtifact(&db.Artifact{Directory: testOutput(t, base), FilePath: name}); err == nil {
+		f.Close()
+		t.Fatal("read outside output")
+	}
+	if _, err := WriteArtifact(base, name, "generated"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(outside)
+	if err != nil || string(got) != "original" {
+		t.Fatalf("outside file changed: %v", err)
+	}
+}
+
+func TestResetUsesRecordedOutput(t *testing.T) {
+	project, cwd := t.TempDir(), t.TempDir()
+	t.Chdir(cwd)
+	app := newTestApp(t)
+	setupCompleteProduct(t, app)
+	app.projectCfg = &config.ProjectConfig{Product: "skycap", Directory: testOutput(t, project).Project, Output: config.ProjectOutputConfig{Docs: "docs"}}
+	result, _ := app.tryDispatchCommand("/generate prd")
+	if result.Err != nil || result.Generation == nil {
+		t.Fatalf("generate: %+v", result)
+	}
+	app.generation = result.Generation
+	msg := app.completeGenerationCmd("generated text")().(generationCompletedMsg)
+	if msg.err != nil {
+		t.Fatal(msg.err)
+	}
+	wantPath := filepath.Join(app.projectCfg.Directory, "docs", result.Generation.RelativePath)
+	if !strings.Contains(result.ChatMessages[0].Content, wantPath) || msg.path != wantPath {
+		t.Fatalf("generated path: progress %q, completion %q, want %q", result.ChatMessages[0].Content, msg.path, wantPath)
+	}
+	name := result.Generation.RelativePath
+	if err := os.WriteFile(name, []byte("other"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, _ = app.tryDispatchCommand("/reset skycap confirm")
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if _, err := os.Stat(filepath.Join(project, "docs", name)); !os.IsNotExist(err) {
+		t.Fatal("generated file survived reset")
+	}
+	if got, err := os.ReadFile(name); err != nil || string(got) != "other" {
+		t.Fatal("reset changed launch directory file")
 	}
 }

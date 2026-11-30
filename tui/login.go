@@ -12,6 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mwistrand/skycap/internal/terminal"
 )
 
 type codexLoginProvider interface {
@@ -162,7 +163,7 @@ func (a *App) loginView() string {
 		}
 	}
 	if a.loginBrowserErr != "" {
-		lines = append(lines, "", StyleErrorMsg.Render(a.loginBrowserErr))
+		lines = append(lines, "", StyleErrorMsg.Render(terminal.Text(a.loginBrowserErr)))
 	}
 	return lipgloss.NewStyle().Padding(1, 2).Width(a.width).Height(a.chatViewHeight()).Background(ColorBgMain).Render(strings.Join(lines, "\n"))
 }

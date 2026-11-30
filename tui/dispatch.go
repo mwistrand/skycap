@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mwistrand/skycap/ai"
+	"github.com/mwistrand/skycap/artifactfs"
 	"github.com/mwistrand/skycap/config"
 	"github.com/mwistrand/skycap/db"
 )
@@ -20,7 +22,8 @@ import (
 // GenerationMeta tracks a pending artifact generation for post-stream handling.
 type GenerationMeta struct {
 	ArtifactType string
-	BasePath     string
+	Directory    artifactfs.Directory
+	BasePath     string // resolved output directory for display
 	RelativePath string
 	Title        string
 	Draft        bool
@@ -556,6 +559,9 @@ func (a *App) handleArtifactCmd(ctx context.Context, args []string) *CommandResu
 			}
 		}
 		basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
+		if !filepath.IsAbs(basePath) && a.projectCfg != nil {
+			basePath = filepath.Join(a.projectCfg.Directory, basePath)
+		}
 		filePath := normalizeRegisteredArtifactPath(basePath, args[3])
 		artifact, err := a.store.RecordExternalArtifact(ctx, p.ID, featureID, args[1], args[2], filePath)
 		if err != nil {
@@ -988,9 +994,14 @@ func (a *App) handleInitCmd(ctx context.Context, args []string) *CommandResult {
 		},
 	}
 
-	if err := config.WriteProjectConfig(cwd, cfg); err != nil {
+	cfg.Directory, err = filepath.EvalSymlinks(cwd)
+	if err != nil {
 		return &CommandResult{Err: err}
 	}
+	if err := config.WriteProjectConfig(cfg.Directory, cfg); err != nil {
+		return &CommandResult{Err: err}
+	}
+	a.projectCfg = cfg
 
 	return &CommandResult{
 		ChatMessages: []ChatMessage{{Role: RoleSystem, Content: fmt.Sprintf("Created .skycaprc in %s, linked to product %s.", cwd, p.Name)}},
@@ -1113,15 +1124,23 @@ func (a *App) handleEvidenceCmd(ctx context.Context, args []string) *CommandResu
 		if err != nil {
 			return &CommandResult{Err: fmt.Errorf("stat evidence file: %w", err)}
 		}
-		if info.IsDir() {
-			return &CommandResult{Err: fmt.Errorf("evidence path is a directory: %s", path)}
+		if !info.Mode().IsRegular() {
+			return &CommandResult{Err: fmt.Errorf("evidence path must be a regular file: %s", path)}
 		}
 		if info.Size() > maxEvidenceImportSize {
 			return &CommandResult{Err: fmt.Errorf("evidence file is %d bytes; max is %d", info.Size(), maxEvidenceImportSize)}
 		}
-		content, err := os.ReadFile(path)
+		file, err := os.Open(path)
+		if err != nil {
+			return &CommandResult{Err: err}
+		}
+		defer file.Close()
+		content, err := io.ReadAll(io.LimitReader(file, maxEvidenceImportSize+1))
 		if err != nil {
 			return &CommandResult{Err: fmt.Errorf("read evidence file: %w", err)}
+		}
+		if len(content) > maxEvidenceImportSize {
+			return &CommandResult{Err: fmt.Errorf("evidence file exceeds %d bytes", maxEvidenceImportSize)}
 		}
 		a.pendingEvidence = &EvidenceImport{Reference: path, Content: string(content), ProductID: p.ID, FeatureID: evidenceFeatureID(featureID)}
 		return sysMsg(formatEvidencePreview(a.pendingEvidence))
@@ -1949,6 +1968,9 @@ func (a *App) handleExportJira(ctx context.Context) *CommandResult {
 
 	projectKey := ""
 	if a.projectCfg != nil {
+		if a.projectCfg.Product != a.ctx.ProductSlug {
+			return &CommandResult{Err: fmt.Errorf("Jira export requires a .skycaprc for active product %q", a.ctx.ProductSlug)}
+		}
 		projectKey = a.projectCfg.Integrations.JiraProjectKey
 	}
 	if projectKey == "" {
@@ -1965,23 +1987,26 @@ func (a *App) handleExportJira(ctx context.Context) *CommandResult {
 		return &CommandResult{Err: fmt.Errorf("feature %q not found", a.ctx.FeatureSlug)}
 	}
 
-	fid := f.ID
-	artifact, err := a.store.GetArtifactByType(ctx, p.ID, &fid, "stories")
+	artifact, err := a.store.GetCheckoutStories(ctx, p.ID, f.ID, a.projectCfg.Directory)
 	if err != nil {
 		return &CommandResult{Err: err}
 	}
 	if artifact == nil {
-		return &CommandResult{Err: fmt.Errorf("no stories artifact found — run /generate stories first")}
+		return &CommandResult{Err: fmt.Errorf("no stories artifact recorded for this checkout — run /generate stories here first")}
 	}
 
 	// Read stories file.
-	basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
-	content, err := readFile(basePath, artifact.FilePath)
+	src, err := openArtifact(artifact)
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("open stories: %w", err)}
+	}
+	defer src.Close()
+	content, err := io.ReadAll(src)
 	if err != nil {
 		return &CommandResult{Err: fmt.Errorf("read stories: %w", err)}
 	}
 
-	stories := ParseStories(content)
+	stories := ParseStories(string(content))
 	if len(stories) == 0 {
 		return &CommandResult{Err: fmt.Errorf("no stories found in %s", artifact.FilePath)}
 	}
@@ -2082,23 +2107,29 @@ func (a *App) handleExportMarkdown(ctx context.Context, targetPath string) *Comm
 		return sysMsg("No artifacts to export.")
 	}
 
-	basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
 	var copied int
 	var failures []string
 	var skipped []string
 
-	for _, artifact := range allArtifacts {
+	// Resolve all destinations before copying: the destination may itself
+	// contain the newest version of an artifact from an earlier output directory.
+	newest := make(map[string]int)
+	for i, artifact := range allArtifacts {
 		if !artifact.FileOwned {
 			skipped = append(skipped, artifact.Title)
 			continue
 		}
-		content, err := readFile(basePath, artifact.FilePath)
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("read %s: %v", artifact.FilePath, err))
+		path := filepath.Clean(artifact.FilePath)
+		if j, ok := newest[path]; !ok || !artifact.GeneratedAt.Before(allArtifacts[j].GeneratedAt) {
+			newest[path] = i
+		}
+	}
+	for i, artifact := range allArtifacts {
+		if !artifact.FileOwned || newest[filepath.Clean(artifact.FilePath)] != i {
 			continue
 		}
-		if _, err := WriteArtifact(targetPath, artifact.FilePath, content); err != nil {
-			failures = append(failures, fmt.Sprintf("write %s: %v", artifact.FilePath, err))
+		if err := copyArtifact(targetPath, &artifact); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", artifact.FilePath, err))
 			continue
 		}
 		copied++
@@ -2293,19 +2324,13 @@ func normalizeRegisteredArtifactPath(basePath, path string) string {
 	return cleaned
 }
 
-func readFile(basePath, relativePath string) (string, error) {
-	fullPath := filepath.Join(basePath, relativePath)
-	data, err := os.ReadFile(fullPath)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
 // handleGenerateCmd dispatches /generate subcommands.
 func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResult {
 	if a.ctx == nil || a.ctx.ProductSlug == "" {
 		return &CommandResult{Err: fmt.Errorf("no active product — run /product open <slug> first")}
+	}
+	if a.projectCfg != nil && a.projectCfg.Product != a.ctx.ProductSlug {
+		return &CommandResult{Err: fmt.Errorf("this checkout belongs to %q — use /product open %s before generating here", a.projectCfg.Product, a.projectCfg.Product)}
 	}
 	if len(args) == 0 {
 		return &CommandResult{Err: fmt.Errorf("usage: /generate <prd|competitive|glossary|deep-dive|research-brief|decision-brief|spec|stories>")}
@@ -2448,7 +2473,11 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 	}
 
 	// Resolve output path.
-	basePath := ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug)
+	output, err := projectOutput(a.projectCfg, ResolveArtifactBasePath(a.projectCfg, a.ctx.ProductSlug))
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	basePath := filepath.Join(output.Project, output.Docs)
 	relPath := ResolveArtifactPath(a.projectCfg, artifactType, featureSlug, topic, draft)
 
 	title := titleCase(artifactType)
@@ -2461,11 +2490,12 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 
 	return &CommandResult{
 		ChatMessages: []ChatMessage{
-			{Role: RoleCommand, Content: fmt.Sprintf("/generate %s · writing to %s/%s...", artifactType, basePath, relPath)},
+			{Role: RoleCommand, Content: fmt.Sprintf("/generate %s · writing to %s...", artifactType, filepath.Join(basePath, relPath))},
 		},
 		StreamRequest: &req,
 		Generation: &GenerationMeta{
 			ArtifactType: artifactType,
+			Directory:    output,
 			BasePath:     basePath,
 			RelativePath: relPath,
 			Title:        title,
@@ -2928,11 +2958,14 @@ func (a *App) resetAll(ctx context.Context, confirmed bool) *CommandResult {
 			len(products)))
 	}
 
-	files, _ := a.store.ListAllArtifactFiles(ctx)
+	files, err := a.store.ListGeneratedFiles(ctx, "", "")
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
 	if err := a.store.DeleteAll(ctx); err != nil {
 		return &CommandResult{Err: fmt.Errorf("reset: %w", err)}
 	}
-	removed := removeArtifactFiles(files)
+	removed, cleanupErr := artifactfs.RemoveVerifiedFiles(files)
 
 	a.session = nil
 	a.dbSession = nil
@@ -2940,7 +2973,7 @@ func (a *App) resetAll(ctx context.Context, confirmed bool) *CommandResult {
 
 	empty := ""
 	result := &CommandResult{
-		ChatMessages: []ChatMessage{{Role: RoleSystem, Content: formatResetMsg("Deleted all data", removed)}},
+		ChatMessages: []ChatMessage{{Role: RoleSystem, Content: formatResetMsg("Deleted all data", removed, cleanupErr)}},
 		SetProduct:   &empty,
 	}
 	return result
@@ -2963,11 +2996,14 @@ func (a *App) resetProduct(ctx context.Context, slug string, confirmed bool) *Co
 			p.Name, slug))
 	}
 
-	files, _ := a.store.ListProductArtifactFiles(ctx, p.ID)
+	files, err := a.store.ListGeneratedFiles(ctx, p.ID, "")
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
 	if err := a.store.DeleteProduct(ctx, slug); err != nil {
 		return &CommandResult{Err: fmt.Errorf("delete product: %w", err)}
 	}
-	removed := removeArtifactFiles(files)
+	removed, cleanupErr := artifactfs.RemoveVerifiedFiles(files)
 
 	// Clear session state if this was the active product.
 	if a.ctx != nil && a.ctx.ProductSlug == slug {
@@ -2977,12 +3013,12 @@ func (a *App) resetProduct(ctx context.Context, slug string, confirmed bool) *Co
 
 		empty := ""
 		return &CommandResult{
-			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: formatResetMsg(fmt.Sprintf("Deleted product %q", p.Name), removed)}},
+			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: formatResetMsg(fmt.Sprintf("Deleted product %q", p.Name), removed, cleanupErr)}},
 			SetProduct:   &empty,
 		}
 	}
 
-	return sysMsg(formatResetMsg(fmt.Sprintf("Deleted product %q", p.Name), removed))
+	return sysMsg(formatResetMsg(fmt.Sprintf("Deleted product %q", p.Name), removed, cleanupErr))
 }
 
 func (a *App) resetFeature(ctx context.Context, productSlug, featureSlug string, confirmed bool) *CommandResult {
@@ -3010,11 +3046,14 @@ func (a *App) resetFeature(ctx context.Context, productSlug, featureSlug string,
 			f.Name, productSlug, featureSlug))
 	}
 
-	files, _ := a.store.ListFeatureArtifactFiles(ctx, f.ID)
+	files, err := a.store.ListGeneratedFiles(ctx, p.ID, f.ID)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
 	if err := a.store.DeleteFeature(ctx, p.ID, featureSlug); err != nil {
 		return &CommandResult{Err: fmt.Errorf("delete feature: %w", err)}
 	}
-	removed := removeArtifactFiles(files)
+	removed, cleanupErr := artifactfs.RemoveVerifiedFiles(files)
 
 	// Clear feature context if this was the active feature.
 	if a.ctx != nil && a.ctx.FeatureSlug == featureSlug {
@@ -3023,28 +3062,21 @@ func (a *App) resetFeature(ctx context.Context, productSlug, featureSlug string,
 
 		empty := ""
 		return &CommandResult{
-			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: formatResetMsg(fmt.Sprintf("Deleted feature %q", f.Name), removed)}},
+			ChatMessages: []ChatMessage{{Role: RoleSystem, Content: formatResetMsg(fmt.Sprintf("Deleted feature %q", f.Name), removed, cleanupErr)}},
 			SetFeature:   &empty,
 		}
 	}
 
-	return sysMsg(formatResetMsg(fmt.Sprintf("Deleted feature %q", f.Name), removed))
+	return sysMsg(formatResetMsg(fmt.Sprintf("Deleted feature %q", f.Name), removed, cleanupErr))
 }
 
-func removeArtifactFiles(paths []string) int {
-	removed := 0
-	for _, p := range paths {
-		if err := os.Remove(p); err == nil {
-			removed++
-		}
-	}
-	return removed
-}
-
-func formatResetMsg(action string, filesRemoved int) string {
+func formatResetMsg(action string, filesRemoved int, cleanupErr error) string {
 	msg := action + "."
 	if filesRemoved > 0 {
 		msg += fmt.Sprintf(" Removed %d artifact file(s).", filesRemoved)
+	}
+	if cleanupErr != nil {
+		msg += "\n" + cleanupErr.Error()
 	}
 	return msg
 }

@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	"github.com/mwistrand/skycap/artifactfs"
 )
 
 // Product represents a software product being managed by Skycap.
@@ -53,6 +55,7 @@ type Checkpoint struct {
 
 // Artifact represents a generated document (PRD, spec, stories, etc.).
 type Artifact struct {
+	Directory         artifactfs.Directory
 	ID                string
 	ProductID         string
 	FeatureID         sql.NullString

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mwistrand/skycap/ai"
+	"github.com/mwistrand/skycap/config"
 )
 
 func setupCompleteProduct(t *testing.T, app *App) {
@@ -235,5 +236,15 @@ func TestStatusIncludesIntakeStatus(t *testing.T) {
 	// Should show all artifact types as unchecked since none generated yet.
 	if !strings.Contains(msg, "✗ Prd") {
 		t.Errorf("expected ✗ Prd in status: %q", msg)
+	}
+}
+
+func TestGenerationRejectsDifferentCheckoutProduct(t *testing.T) {
+	app := newTestApp(t)
+	setupCompleteProduct(t, app)
+	app.projectCfg = &config.ProjectConfig{Directory: testOutput(t, t.TempDir()).Project, Product: "other"}
+	result, _ := app.tryDispatchCommand("/generate prd")
+	if result.Err == nil || result.StreamRequest != nil || result.Generation != nil {
+		t.Fatalf("started generation in another product's checkout: %+v", result)
 	}
 }

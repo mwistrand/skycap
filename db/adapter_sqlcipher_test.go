@@ -4,15 +4,17 @@ package db
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 const (
 	// testKey is a deterministic 256-bit key (64 hex chars) used in tests.
-	testKey       = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	testWrongKey  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	testKey      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	testWrongKey = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
 func TestOpenSQLCipher_RoundTrip(t *testing.T) {
@@ -107,5 +109,43 @@ func TestOpenSQLCipher_ErrorScrubsKey(t *testing.T) {
 	}
 	if got := err.Error(); strings.Contains(got, testKey) {
 		t.Fatalf("error must not contain raw key: %q", got)
+	}
+}
+
+func TestSQLCipherFilenameAndBackupStayEncrypted(t *testing.T) {
+	name := "product #100%.db"
+	if runtime.GOOS != "windows" {
+		name = "product?draft #100%.db"
+	}
+	path := filepath.Join(t.TempDir(), name)
+	d, err := OpenSQLCipher(path, testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec("CREATE TABLE sample (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec("PRAGMA user_version = 2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := backupBeforeMigrate(d, path); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{path, filepath.Join(filepath.Dir(path), "backups", "skycap.db.v2.bak")} {
+		raw, err := os.ReadFile(file)
+		if err != nil || len(raw) < 16 || string(raw[:16]) == "SQLite format 3\x00" {
+			t.Fatalf("expected encrypted file at %q: %v", file, err)
+		}
+		backup, err := OpenSQLCipher(file, testKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		err = backup.QueryRow("SELECT count(*) FROM sample").Scan(&count)
+		backup.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -121,3 +121,13 @@ func TestRenderMessageTrimsAIWhitespace(t *testing.T) {
 		t.Error("AI message should have trailing whitespace trimmed")
 	}
 }
+
+func TestChatRendersUntrustedControlsAsText(t *testing.T) {
+	view := NewChatView(80, 20)
+	for _, role := range []MessageRole{RoleAI, RoleSystem, RoleArtifact, RoleUser, RoleCommand} {
+		got := view.renderMessage(ChatMessage{Role: role, Content: "hello\x1b[X\u009b!\rworld"}, 76)
+		if strings.Contains(got, "\x1b[X") || strings.ContainsAny(got, "\u009b\r") || !strings.Contains(got, "world") {
+			t.Fatalf("unsafe rendering for role %v: %q", role, got)
+		}
+	}
+}

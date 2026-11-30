@@ -29,12 +29,17 @@ const SQLCipherEnabled = true
 // Errors returned by this function are scrubbed of the key material in
 // case the underlying driver embeds the DSN in its error strings.
 func OpenSQLCipher(path, hexKey string) (*sql.DB, error) {
+	filename, err := databaseURI(path)
+	if err != nil {
+		return nil, err
+	}
+
 	if err := validateHexKey(hexKey); err != nil {
 		return nil, err
 	}
 
 	keyParam := url.QueryEscape(fmt.Sprintf("x'%s'", hexKey))
-	dsn := fmt.Sprintf("%s?_pragma_key=%s&_pragma_cipher_page_size=4096&_pragma_busy_timeout=5000", path, keyParam)
+	dsn := fmt.Sprintf("%s?_pragma_key=%s&_pragma_cipher_page_size=4096&_pragma_busy_timeout=5000", filename, keyParam)
 
 	scrub := func(err error) error {
 		if err == nil {

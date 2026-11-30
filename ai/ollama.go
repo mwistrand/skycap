@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/mwistrand/skycap/internal/httpclient"
 )
 
 const (
@@ -53,6 +55,7 @@ func NewOllamaClient(model, baseURL string) *OllamaClient {
 		model:   model,
 		baseURL: clean,
 		httpClient: &http.Client{
+			CheckRedirect: httpclient.SameOriginRedirect,
 			Transport: &http.Transport{
 				DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 				ResponseHeaderTimeout: 120 * time.Second,

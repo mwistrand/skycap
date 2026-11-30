@@ -181,3 +181,13 @@ func TestJiraUpdateIssueNotFound(t *testing.T) {
 		t.Fatal("expected error for 404")
 	}
 }
+
+func TestJiraRequiresTLSBeforeSettingRemoteCredentials(t *testing.T) {
+	req, err := http.NewRequest("POST", "http://jira.example.test/rest/api/3/issue", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewJiraClient("", "user", "token").setHeaders(req); err == nil || req.Header.Get("Authorization") != "" {
+		t.Fatal("accepted cleartext remote credentials")
+	}
+}

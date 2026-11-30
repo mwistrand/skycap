@@ -88,6 +88,23 @@ var migrations = []Migration{
 		Version: 13,
 		Up:      applyArtifactOwnershipSchema,
 	},
+	{
+		Version: 14,
+		Up: func(tx *sql.Tx) error {
+			if _, err := tx.Exec("ALTER TABLE artifacts ADD COLUMN project_dir TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
+			_, err := tx.Exec("ALTER TABLE artifacts ADD COLUMN docs_dir TEXT NOT NULL DEFAULT ''")
+			return err
+		},
+	},
+	{
+		Version: 15,
+		Up: func(tx *sql.Tx) error {
+			_, err := tx.Exec("ALTER TABLE artifacts ADD COLUMN file_identity TEXT NOT NULL DEFAULT ''")
+			return err
+		},
+	},
 }
 
 // init enforces the invariant Migrate relies on: migrations are in

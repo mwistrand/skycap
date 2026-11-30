@@ -61,24 +61,26 @@ func (s *SQLiteStore) UpdateJiraSync(ctx context.Context, issueID string) error 
 
 // GetArtifactByType returns the newest finalized artifact by product, feature, and type.
 func (s *SQLiteStore) GetArtifactByType(ctx context.Context, productID string, featureID *string, artifactType string) (*Artifact, error) {
-	var row *sql.Row
+	return s.getArtifactByType(ctx, productID, featureID, artifactType, nil)
+}
 
-	if featureID != nil {
-		row = s.db.QueryRowContext(ctx,
-			`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
-			 FROM artifacts WHERE product_id = ? AND feature_id = ? AND type = ? AND draft = 0 AND file_owned = 1
-			 ORDER BY generated_at DESC LIMIT 1`, productID, *featureID, artifactType,
-		)
-	} else {
-		row = s.db.QueryRowContext(ctx,
-			`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
-			 FROM artifacts WHERE product_id = ? AND feature_id IS NULL AND type = ? AND draft = 0 AND file_owned = 1
-			 ORDER BY generated_at DESC LIMIT 1`, productID, artifactType,
-		)
+// GetCheckoutStories finds the newest finalized stories generated in the checkout supplying the Jira project key.
+func (s *SQLiteStore) GetCheckoutStories(ctx context.Context, productID, featureID, projectDir string) (*Artifact, error) {
+	if projectDir == "" {
+		return nil, nil
 	}
+	return s.getArtifactByType(ctx, productID, &featureID, "stories", &projectDir)
+}
+
+func (s *SQLiteStore) getArtifactByType(ctx context.Context, productID string, featureID *string, artifactType string, projectDir *string) (*Artifact, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, project_dir, docs_dir, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
+		 FROM artifacts WHERE product_id = ? AND feature_id IS ? AND type = ? AND draft = 0 AND file_owned = 1
+		 AND (? IS NULL OR project_dir = ?) ORDER BY generated_at DESC, rowid DESC LIMIT 1`,
+		productID, featureID, artifactType, projectDir, projectDir)
 
 	var a Artifact
-	err := row.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.Draft, &a.FileOwned, &a.SourceOfTruth, &a.ReviewStatus, &a.ReviewReason, &a.ProposedRevision, &a.StakeholderUpdate, &a.GeneratedAt, &a.UpdatedAt)
+	err := row.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.Draft, &a.FileOwned, &a.Directory.Project, &a.Directory.Docs, &a.SourceOfTruth, &a.ReviewStatus, &a.ReviewReason, &a.ProposedRevision, &a.StakeholderUpdate, &a.GeneratedAt, &a.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

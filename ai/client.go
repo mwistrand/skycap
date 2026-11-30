@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/mwistrand/skycap/internal/httpclient"
 )
 
 const (
@@ -39,6 +41,7 @@ func NewClient(apiKey, model string) *Client {
 		baseURL:   DefaultBaseURL,
 		modelsURL: "https://api.anthropic.com/v1/models?limit=100",
 		httpClient: &http.Client{
+			CheckRedirect: httpclient.SameOriginRedirect,
 			Transport: &http.Transport{
 				DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 				ResponseHeaderTimeout: 30 * time.Second,

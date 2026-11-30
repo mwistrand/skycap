@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mwistrand/skycap/internal/terminal"
 )
 
 // ChatView manages the scrollable chat message area.
@@ -131,6 +132,7 @@ func (c *ChatView) rerender() {
 }
 
 func (c *ChatView) renderMessage(msg ChatMessage, maxWidth int) string {
+	msg.Content = terminal.Text(msg.Content)
 	switch msg.Role {
 	case RoleUser:
 		style := StyleUserMsg

@@ -387,9 +387,7 @@ func TestInitWithActiveProduct(t *testing.T) {
 	app.ctx.ProductSlug = "skycap"
 
 	dir := t.TempDir()
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("Chdir: %v", err)
-	}
+	t.Chdir(dir)
 
 	result, handled := app.tryDispatchCommand("/init")
 	if !handled {
@@ -412,9 +410,7 @@ func TestInitWithExplicitSlug(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("Chdir: %v", err)
-	}
+	t.Chdir(dir)
 
 	result, handled := app.tryDispatchCommand("/init myapp")
 	if !handled {
@@ -431,6 +427,9 @@ func TestInitWithExplicitSlug(t *testing.T) {
 	if cfg == nil {
 		t.Fatal("expected .skycaprc to exist")
 	}
+	if app.projectCfg == nil || *app.projectCfg != *cfg {
+		t.Fatalf("active config after /init: %+v, want %+v", app.projectCfg, cfg)
+	}
 	if cfg.Product != "myapp" {
 		t.Errorf("Product = %q, want %q", cfg.Product, "myapp")
 	}
@@ -444,9 +443,7 @@ func TestInitAlreadyInitialized(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("Chdir: %v", err)
-	}
+	t.Chdir(dir)
 
 	if err := config.WriteProjectConfig(dir, &config.ProjectConfig{Product: "existing"}); err != nil {
 		t.Fatalf("WriteProjectConfig: %v", err)
@@ -462,9 +459,7 @@ func TestInitAfterReset(t *testing.T) {
 	app := newTestApp(t)
 
 	dir := t.TempDir()
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("Chdir: %v", err)
-	}
+	t.Chdir(dir)
 
 	// Write a .skycaprc referencing a product that doesn't exist (simulates post-reset).
 	if err := config.WriteProjectConfig(dir, &config.ProjectConfig{Product: "deleted-product"}); err != nil {
@@ -504,9 +499,7 @@ func TestInitCreatesProduct(t *testing.T) {
 	app := newTestApp(t)
 
 	dir := t.TempDir()
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("Chdir: %v", err)
-	}
+	t.Chdir(dir)
 
 	result, _ := app.tryDispatchCommand("/init My New App")
 	if result.Err != nil {
@@ -1570,6 +1563,7 @@ func TestCompleteGenerationCmd_RunsAsyncAndReturnsResult(t *testing.T) {
 	app.generation = &GenerationMeta{
 		ArtifactType: "prd",
 		BasePath:     tmp,
+		Directory:    testOutput(t, tmp),
 		RelativePath: "product.prd.md",
 		Title:        "PRD",
 		ProductID:    p.ID,
@@ -1606,7 +1600,7 @@ func TestCompleteGenerationCmdPersistsDraftStatus(t *testing.T) {
 
 	app.generation = &GenerationMeta{
 		ArtifactType: "stories",
-		BasePath:     t.TempDir(),
+		Directory:    testOutput(t, t.TempDir()),
 		RelativePath: "features/auth/stories.draft.md",
 		Title:        "Draft Stories",
 		Draft:        true,

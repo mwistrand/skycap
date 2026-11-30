@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mwistrand/skycap/internal/terminal"
 )
 
 // PromptInput is the multi-line text input at the bottom of the TUI.
@@ -51,14 +52,14 @@ func NewPromptInput() PromptInput {
 
 // SetProduct updates the product context shown in the sigil.
 func (p *PromptInput) SetProduct(name string) {
-	p.productName = name
+	p.productName = terminal.Text(name)
 	p.featureName = ""
 	p.updatePrompt()
 }
 
 // SetFeature updates the feature context shown in the sigil.
 func (p *PromptInput) SetFeature(name string) {
-	p.featureName = name
+	p.featureName = terminal.Text(name)
 	p.updatePrompt()
 }
 

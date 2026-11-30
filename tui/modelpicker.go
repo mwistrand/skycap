@@ -8,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/mwistrand/skycap/ai"
+	"github.com/mwistrand/skycap/internal/terminal"
 )
 
 // ModelsLoadedMsg is sent when the async model fetch completes.
@@ -171,7 +172,7 @@ func (p *ModelPicker) View() string {
 		heading, escape = "Select reasoning effort ("+p.models[p.cursor].ID+")", "back"
 		count, cursor = len(p.models[p.cursor].SupportedReasoningEfforts), p.effortCursor
 	}
-	title := StyleProductName.Render("  " + heading)
+	title := StyleProductName.Render("  " + terminal.Text(heading))
 	subtitle := StyleDimText.Render("  ↑/↓ navigate · Enter select · Esc " + escape)
 	sb.WriteString(title + "\n")
 	sb.WriteString(subtitle + "\n")
@@ -210,9 +211,9 @@ func (p *ModelPicker) View() string {
 		if i == cursor {
 			marker, style = StyleProductAccent.Render("  ▸ "), StyleProductName
 		}
-		text := style.Render(id)
+		text := style.Render(terminal.Text(id))
 		if name != "" && name != id {
-			text += StyleDimText.Render(" (" + name + ")")
+			text += StyleDimText.Render(" (" + terminal.Text(name) + ")")
 		}
 		sb.WriteString(marker + text + StyleDimText.Render(tag) + "\n")
 	}

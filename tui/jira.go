@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/mwistrand/skycap/internal/httpclient"
 )
 
 // JiraClient wraps the Jira REST API v3.
@@ -35,7 +37,8 @@ func NewJiraClient(baseURL, email, token string) *JiraClient {
 		email:   email,
 		token:   token,
 		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
+			CheckRedirect: httpclient.SameOriginRedirect,
+			Timeout:       30 * time.Second,
 			Transport: &http.Transport{
 				DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 				ResponseHeaderTimeout: 20 * time.Second,
@@ -69,7 +72,9 @@ func (j *JiraClient) CreateIssue(ctx context.Context, projectKey string, story S
 	if err != nil {
 		return "", "", fmt.Errorf("create request: %w", err)
 	}
-	j.setHeaders(req)
+	if err := j.setHeaders(req); err != nil {
+		return "", "", err
+	}
 
 	resp, err := j.httpClient.Do(req)
 	if err != nil {
@@ -114,7 +119,9 @@ func (j *JiraClient) UpdateIssue(ctx context.Context, issueID string, story Stor
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	j.setHeaders(req)
+	if err := j.setHeaders(req); err != nil {
+		return err
+	}
 
 	resp, err := j.httpClient.Do(req)
 	if err != nil {
@@ -129,11 +136,16 @@ func (j *JiraClient) UpdateIssue(ctx context.Context, issueID string, story Stor
 	return nil
 }
 
-func (j *JiraClient) setHeaders(req *http.Request) {
+func (j *JiraClient) setHeaders(req *http.Request) error {
+	host := req.URL.Hostname()
+	if req.URL.Scheme != "https" && !(req.URL.Scheme == "http" && (strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback())) {
+		return fmt.Errorf("Jira credentials require HTTPS for remote servers")
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString(
 		[]byte(j.email+":"+j.token),
 	))
+	return nil
 }
 
 // jiraAuthHeaderRE matches an echoed Authorization header line so the
@@ -191,7 +203,7 @@ func buildADFDescription(story Story) map[string]any {
 	if story.AcceptanceCriteria != "" {
 		// Header.
 		content = append(content, map[string]any{
-			"type": "heading",
+			"type":  "heading",
 			"attrs": map[string]any{"level": 3},
 			"content": []map[string]any{
 				{"type": "text", "text": "Acceptance Criteria"},

@@ -2,15 +2,16 @@ package tui
 
 import (
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mwistrand/skycap/internal/terminal"
 )
 
 // ContextBar displays the current product/feature context at the top of the TUI.
 type ContextBar struct {
-	productName   string
-	featureName   string
-	modelName     string
-	statusTag string // e.g. "intake 3/5", "ready to generate"
-	width     int
+	productName string
+	featureName string
+	modelName   string
+	statusTag   string // e.g. "intake 3/5", "ready to generate"
+	width       int
 }
 
 // NewContextBar creates a context bar with no active context.
@@ -20,14 +21,14 @@ func NewContextBar() ContextBar {
 
 // SetProduct switches to product mode.
 func (c *ContextBar) SetProduct(name string) {
-	c.productName = name
+	c.productName = terminal.Text(name)
 	c.featureName = ""
 	c.statusTag = ""
 }
 
 // SetFeature switches to feature mode.
 func (c *ContextBar) SetFeature(name string) {
-	c.featureName = name
+	c.featureName = terminal.Text(name)
 	c.statusTag = ""
 }
 
@@ -49,7 +50,7 @@ func (c *ContextBar) SetWidth(w int) {
 
 // SetModel updates the displayed model name.
 func (c *ContextBar) SetModel(name string) {
-	c.modelName = name
+	c.modelName = terminal.Text(name)
 }
 
 // InFeatureMode returns true if a feature is active.

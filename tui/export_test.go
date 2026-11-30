@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mwistrand/skycap/ai"
+	"github.com/mwistrand/skycap/artifactfs"
 	"github.com/mwistrand/skycap/config"
 )
 
@@ -36,8 +37,9 @@ func setupExportApp(t *testing.T) (*App, string) {
 	app.ctx.FeatureSlug = "auth"
 
 	// Write a stories file.
-	dir := t.TempDir()
-	docsDir := filepath.Join(dir, "docs", "skycap")
+	dir := testOutput(t, t.TempDir()).Project
+	docs := artifactfs.Directory{Project: dir, Docs: filepath.Join("docs", "skycap")}
+	docsDir := filepath.Join(dir, docs.Docs)
 
 	storiesContent := `## Story: As a user, I want login
 
@@ -57,16 +59,21 @@ func setupExportApp(t *testing.T) (*App, string) {
 **Priority:** Medium
 ---`
 
-	WriteArtifact(docsDir, "features/auth/stories.md", storiesContent)
+	if _, err := WriteArtifact(docsDir, "features/auth/stories.md", storiesContent); err != nil {
+		t.Fatal(err)
+	}
 
 	// Record the artifact in DB.
 	fid := f.ID
-	app.store.RecordArtifact(ctx(), p.ID, &fid, "stories", "Stories", "features/auth/stories.md")
+	if _, err := app.store.RecordGeneratedArtifact(ctx(), p.ID, &fid, "stories", "Stories", artifactfs.File{Directory: docs, Path: "features/auth/stories.md"}, false); err != nil {
+		t.Fatal(err)
+	}
 
 	// Set up project config pointing to the docs dir.
 	app.projectCfg = &config.ProjectConfig{
-		Product: "skycap",
-		Output:  config.ProjectOutputConfig{Docs: docsDir},
+		Directory: dir,
+		Product:   "skycap",
+		Output:    config.ProjectOutputConfig{Docs: docsDir},
 		Integrations: config.ProjectIntegrations{
 			JiraProjectKey: "SKY",
 		},
@@ -154,6 +161,7 @@ func TestExportJiraNoStories(t *testing.T) {
 		Jira: config.JiraConfig{BaseURL: "http://localhost", Email: "a@b.c", APIToken: "t"},
 	}
 	app.projectCfg = &config.ProjectConfig{
+		Product:      "skycap",
 		Integrations: config.ProjectIntegrations{JiraProjectKey: "SKY"},
 	}
 
@@ -173,7 +181,9 @@ func TestExportMarkdown(t *testing.T) {
 	p, _ := app.store.GetProduct(ctx(), "skycap")
 	docsDir := app.projectCfg.Output.Docs
 	WriteArtifact(docsDir, "product.prd.md", "# PRD content")
-	app.store.RecordArtifact(ctx(), p.ID, nil, "prd", "PRD", "product.prd.md")
+	if _, err := app.store.RecordGeneratedArtifact(ctx(), p.ID, nil, "prd", "PRD", artifactfs.File{Directory: artifactfs.Directory{Project: dir, Docs: "docs/skycap"}, Path: "product.prd.md"}, false); err != nil {
+		t.Fatal(err)
+	}
 
 	targetDir := filepath.Join(dir, "export")
 
@@ -214,5 +224,100 @@ func TestExportNoArgs(t *testing.T) {
 	result, _ := app.tryDispatchCommand("/export")
 	if result.Err == nil {
 		t.Fatal("expected error for /export without args")
+	}
+}
+
+func TestJiraExportRequiresMatchingProject(t *testing.T) {
+	app, _ := setupExportApp(t)
+	app.projectCfg.Product = "different"
+	app.globalCfg.Integrations.Jira = config.JiraConfig{BaseURL: "https://jira.example.test", Email: "test@example.test", APIToken: "example"}
+	result, _ := app.tryDispatchCommand("/export jira")
+	if result.Err == nil || result.Cmd != nil {
+		t.Fatal("scheduled Jira export using a different project")
+	}
+}
+
+func TestJiraUsesStoriesFromCheckoutSupplyingProjectKey(t *testing.T) {
+	app, _ := setupExportApp(t)
+	app.globalCfg.Integrations.Jira = config.JiraConfig{BaseURL: "https://jira.example.test", Email: "test@example.test", APIToken: "example"}
+	p, _ := app.store.GetProduct(ctx(), app.ctx.ProductSlug)
+	f, _ := app.store.GetFeature(ctx(), p.ID, app.ctx.FeatureSlug)
+	other := artifactfs.File{Directory: testOutput(t, t.TempDir()), Path: "other-stories.md"}
+	if _, err := WriteArtifact(other.Project, other.Path, "## Story: From the other checkout"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.RecordGeneratedArtifact(ctx(), p.ID, &f.ID, "stories", "Other stories", other, false); err != nil {
+		t.Fatal(err)
+	}
+
+	result, _ := app.tryDispatchCommand("/export jira")
+	if result.Err != nil || result.Cmd == nil || !strings.Contains(result.ChatMessages[0].Content, "Exporting 2 story") {
+		t.Fatalf("expected both local stories, got %+v", result)
+	}
+	app.projectCfg.Directory = testOutput(t, t.TempDir()).Project
+	result, _ = app.tryDispatchCommand("/export jira")
+	if result.Err == nil || result.Cmd != nil {
+		t.Fatal("scheduled an export from a checkout with no recorded stories")
+	}
+}
+
+func TestMarkdownExportUsesNewestSourceForEachDestination(t *testing.T) {
+	app, dir := setupExportApp(t)
+	app.ctx.FeatureSlug = ""
+	p, _ := app.store.GetProduct(ctx(), app.ctx.ProductSlug)
+	file := artifactfs.File{Directory: artifactfs.Directory{Project: dir}, Path: "product.prd.md"}
+	for _, docs := range []string{"docs-old", "docs-new"} {
+		file.Docs = docs
+		if _, err := WriteArtifact(filepath.Join(dir, docs), file.Path, docs); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := app.store.RecordGeneratedArtifact(ctx(), p.ID, nil, "prd", "PRD", file, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	id := file.CurrentIdentity()
+	for _, target := range []string{"docs-new", "export"} {
+		dest := filepath.Join(dir, target)
+		result, _ := app.tryDispatchCommand("/export markdown " + dest)
+		if result.Err != nil || !strings.Contains(result.ChatMessages[0].Content, "Exported 1 artifact") {
+			t.Fatalf("export: %+v", result)
+		}
+		data, err := os.ReadFile(filepath.Join(dest, file.Path))
+		if err != nil || string(data) != "docs-new" {
+			t.Fatalf("export to %s: %q, %v", target, data, err)
+		}
+	}
+	if file.CurrentIdentity() != id {
+		t.Fatal("export onto the source replaced the generated file")
+	}
+}
+
+func TestMarkdownExportRequiresLocationForLegacyRows(t *testing.T) {
+	app, project := setupExportApp(t)
+	app.ctx.FeatureSlug = ""
+	subdir := filepath.Join(project, "module")
+	if err := os.Mkdir(subdir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(subdir)
+	p, _ := app.store.GetProduct(ctx(), app.ctx.ProductSlug)
+	app.projectCfg.Output.Docs = "docs"
+	const name = "product.prd.md"
+	for _, base := range []string{project, subdir} {
+		if _, err := WriteArtifact(filepath.Join(base, "docs"), name, base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := app.store.RecordArtifact(ctx(), p.ID, nil, "prd", "Legacy", name); err != nil {
+		t.Fatal(err)
+	}
+
+	result, _ := app.tryDispatchCommand("/export markdown export")
+	if result.Err != nil || !strings.Contains(result.ChatMessages[0].Content, "regenerate") {
+		t.Fatalf("legacy export: %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join("export", name)); !os.IsNotExist(err) {
+		t.Fatalf("copied an unverified source: %v", err)
 	}
 }

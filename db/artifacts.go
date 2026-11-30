@@ -9,21 +9,26 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/mwistrand/skycap/artifactfs"
 )
 
 // RecordArtifact records a generated artifact for a product, optionally scoped to a feature.
 // The optional draft flag marks an artifact as non-final.
 func (s *SQLiteStore) RecordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string, draft ...bool) (*Artifact, error) {
-	return s.recordArtifact(ctx, productID, featureID, artifactType, title, filePath, true, draft...)
+	return s.recordArtifact(ctx, productID, featureID, artifactType, title, artifactfs.File{Path: filePath}, true, draft...)
+}
+
+func (s *SQLiteStore) RecordGeneratedArtifact(ctx context.Context, productID string, featureID *string, artifactType, title string, file artifactfs.File, draft bool) (*Artifact, error) {
+	return s.recordArtifact(ctx, productID, featureID, artifactType, title, file, true, draft)
 }
 
 // RecordExternalArtifact registers a document that Skycap may reference but
 // must never delete or copy as one of its generated artifacts.
 func (s *SQLiteStore) RecordExternalArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string) (*Artifact, error) {
-	return s.recordArtifact(ctx, productID, featureID, artifactType, title, filePath, false)
+	return s.recordArtifact(ctx, productID, featureID, artifactType, title, artifactfs.File{Path: filePath}, false)
 }
 
-func (s *SQLiteStore) recordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string, fileOwned bool, draft ...bool) (*Artifact, error) {
+func (s *SQLiteStore) recordArtifact(ctx context.Context, productID string, featureID *string, artifactType, title string, file artifactfs.File, fileOwned bool, draft ...bool) (*Artifact, error) {
 	id := uuid.New().String()
 	now := time.Now().UTC()
 	isDraft := len(draft) > 0 && draft[0]
@@ -34,9 +39,9 @@ func (s *SQLiteStore) recordArtifact(ctx context.Context, productID string, feat
 	}
 
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO artifacts (id, product_id, feature_id, type, title, file_path, draft, file_owned, generated_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, productID, fid, artifactType, title, filePath, isDraft, fileOwned, now, now,
+		`INSERT INTO artifacts (id, product_id, feature_id, type, title, file_path, draft, file_owned, project_dir, docs_dir, file_identity, generated_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, productID, fid, artifactType, title, file.Path, isDraft, fileOwned, file.Project, file.Docs, file.Identity, now, now,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("record artifact: %w", err)
@@ -48,7 +53,8 @@ func (s *SQLiteStore) recordArtifact(ctx context.Context, productID string, feat
 		FeatureID:    fid,
 		Type:         artifactType,
 		Title:        title,
-		FilePath:     filePath,
+		FilePath:     file.Path,
+		Directory:    file.Directory,
 		Draft:        isDraft,
 		FileOwned:    fileOwned,
 		ReviewStatus: "current",
@@ -64,13 +70,13 @@ func (s *SQLiteStore) ListArtifacts(ctx context.Context, productID string, featu
 
 	if featureID != nil {
 		rows, err = s.db.QueryContext(ctx,
-			`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
-			 FROM artifacts WHERE product_id = ? AND feature_id = ? ORDER BY generated_at`, productID, *featureID,
+			`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, project_dir, docs_dir, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
+			 FROM artifacts WHERE product_id = ? AND feature_id = ? ORDER BY generated_at, rowid`, productID, *featureID,
 		)
 	} else {
 		rows, err = s.db.QueryContext(ctx,
-			`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
-			 FROM artifacts WHERE product_id = ? AND feature_id IS NULL ORDER BY generated_at`, productID,
+			`SELECT id, product_id, feature_id, type, title, file_path, draft, file_owned, project_dir, docs_dir, source_of_truth, review_status, review_reason, proposed_revision, stakeholder_update, generated_at, updated_at
+			 FROM artifacts WHERE product_id = ? AND feature_id IS NULL ORDER BY generated_at, rowid`, productID,
 		)
 	}
 	if err != nil {
@@ -81,7 +87,7 @@ func (s *SQLiteStore) ListArtifacts(ctx context.Context, productID string, featu
 	var artifacts []Artifact
 	for rows.Next() {
 		var a Artifact
-		if err := rows.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.Draft, &a.FileOwned, &a.SourceOfTruth, &a.ReviewStatus, &a.ReviewReason, &a.ProposedRevision, &a.StakeholderUpdate, &a.GeneratedAt, &a.UpdatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.ProductID, &a.FeatureID, &a.Type, &a.Title, &a.FilePath, &a.Draft, &a.FileOwned, &a.Directory.Project, &a.Directory.Docs, &a.SourceOfTruth, &a.ReviewStatus, &a.ReviewReason, &a.ProposedRevision, &a.StakeholderUpdate, &a.GeneratedAt, &a.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan artifact: %w", err)
 		}
 		artifacts = append(artifacts, a)

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -479,5 +480,84 @@ func TestResolveStorageBackendNormalizes(t *testing.T) {
 		if got := cfg.ResolveStorageBackend(); got != tc.want {
 			t.Errorf("ResolveStorageBackend(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestLegacySecretPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permissions")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte("[anthropic]\napi_key='example'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadGlobalFrom(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("config must be private: %v, %v", info, err)
+		}
+		if i == 0 {
+			if err := cfg.Save(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestConfigPermissionsBeforeDecoding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix access modes")
+	}
+	for _, tc := range []struct {
+		name, content string
+		malformed     bool
+	}{
+		{"legacy", "[openai]\napi_key='legacy'", false},
+		{"malformed", "[anthropic]\napi_key='example'\n[broken", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.toml")
+			if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, 0640); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := loadGlobalFrom(dir); (err != nil) != tc.malformed {
+				t.Fatalf("load: %v", err)
+			}
+			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
+				t.Fatalf("permissions: %v, %v", info, err)
+			}
+		})
+	}
+}
+
+func TestSavePreservesDanglingGlobalConfigLink(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := loadGlobalFrom(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("dotfiles.toml", cfg.Path()); err != nil {
+		t.Skip(err)
+	}
+	if _, err := loadGlobalFrom(dir); err == nil {
+		t.Fatal("treated a dangling config link as absent")
+	}
+	if err := cfg.Save(); err == nil {
+		t.Fatal("saved over a dangling config link")
+	}
+	if target, err := os.Readlink(cfg.Path()); err != nil || target != "dotfiles.toml" {
+		t.Fatalf("config link: %q, %v", target, err)
 	}
 }
