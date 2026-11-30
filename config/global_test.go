@@ -25,6 +25,67 @@ func TestLoadGlobalDefault(t *testing.T) {
 	}
 }
 
+func TestProviderReasoningEffortConfig(t *testing.T) {
+	dir := t.TempDir()
+	contents := `[defaults]
+provider = "codex"
+model = "default-model"
+
+[anthropic]
+model = "claude-test"
+reasoning_effort = "max"
+
+[codex]
+reasoning_effort = "xhigh"
+
+[gemini]
+model = "gemini-test"
+reasoning_effort = "low"
+
+[ollama]
+model = "local-test"
+reasoning_effort = "custom"
+`
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadGlobalFrom(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, roundTrip := range []bool{false, true} {
+		if roundTrip {
+			if err := cfg.Save(); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err = loadGlobalFrom(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		for provider, want := range map[string]string{"anthropic": "max", "codex": "xhigh", "gemini": "low", "ollama": "custom", "unknown": ""} {
+			if got := cfg.ResolveReasoningEffortForProvider(provider); got != want {
+				t.Errorf("roundTrip=%t provider=%s effort=%q, want %q", roundTrip, provider, got, want)
+			}
+		}
+		if got := cfg.ResolveModelForProvider("codex"); got != "default-model" {
+			t.Errorf("model = %q, want default-model", got)
+		}
+	}
+}
+
+func TestMissingReasoningEffortConfigUsesProviderDefault(t *testing.T) {
+	cfg, err := loadGlobalFrom(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range SupportedProviders() {
+		if got := cfg.ResolveReasoningEffortForProvider(provider); got != "" {
+			t.Errorf("%s effort = %q, want empty", provider, got)
+		}
+	}
+}
+
 func TestSaveAndLoadGlobal(t *testing.T) {
 	dir := t.TempDir()
 

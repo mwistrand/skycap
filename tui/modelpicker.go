@@ -36,16 +36,18 @@ func fetchModelsCmd(ctx context.Context, provider ai.Provider, name string) tea.
 
 // ModelPicker is an interactive list for selecting a model.
 type ModelPicker struct {
-	models         []ai.ModelInfo
-	cursor         int
-	active         string // currently active model ID (for marking)
-	width          int
-	height         int
-	offset         int // scroll offset for long lists
-	provider       string
-	choosingEffort bool
-	effortCursor   int
-	activeEffort   string
+	models           []ai.ModelInfo
+	cursor           int
+	active           string // currently active model ID (for marking)
+	width            int
+	height           int
+	offset           int // scroll offset for long lists
+	provider         string
+	choosingEffort   bool
+	effortCursor     int
+	activeEffort     string
+	configuredModel  string
+	configuredEffort string
 }
 
 // NewModelPicker creates a model picker with the given models.
@@ -94,13 +96,19 @@ func (p *ModelPicker) Update(msg tea.Msg) tea.Cmd {
 					p.choosingEffort = true
 					p.effortCursor, p.offset = 0, 0
 					selected := model.DefaultReasoningEffort
-					if model.ID == p.active && p.activeEffort != "" {
+					if model.ID == p.configuredModel && p.configuredEffort != "" {
+						selected = p.configuredEffort
+					}
+					if model.ID == p.active {
 						selected = p.activeEffort
 					}
 					for i, option := range model.SupportedReasoningEfforts {
 						if option.Effort == selected {
 							p.effortCursor = i
 							break
+						}
+						if option.Effort == model.DefaultReasoningEffort {
+							p.effortCursor = i
 						}
 					}
 					p.ensureVisible()
@@ -183,6 +191,8 @@ func (p *ModelPicker) View() string {
 			id, name = option.Effort, option.Description
 			if model.ID == p.active && id == p.activeEffort {
 				tag = " [current]"
+			} else if model.ID == p.configuredModel && id != "" && id == p.configuredEffort {
+				tag = " [configured]"
 			} else if id == model.DefaultReasoningEffort {
 				tag = " [default]"
 			}

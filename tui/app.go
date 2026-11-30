@@ -134,6 +134,7 @@ func NewApp(
 	var aiClient ai.Provider
 	var activeProvider string
 	var activeModel string
+	var activeReasoningEffort string
 	if globalCfg != nil {
 		activeProvider = globalCfg.ResolveProvider()
 		if activeProvider == "openai" {
@@ -142,25 +143,27 @@ func NewApp(
 		aiClient = newAIProvider(globalCfg)
 		activeModel = globalCfg.ResolveModelForProvider(activeProvider)
 		if activeModel != "" {
-			cb.SetModel(activeModel)
+			activeReasoningEffort = globalCfg.ResolveReasoningEffortForProvider(activeProvider)
+			cb.SetModel(modelLabel(activeModel, activeReasoningEffort))
 		}
 	}
 
 	return &App{
-		bgCtx:          bgCtx,
-		ctx:            appCtx,
-		store:          store,
-		globalCfg:      globalCfg,
-		projectCfg:     projectCfg,
-		contextBar:     cb,
-		chatView:       chat,
-		prompt:         prompt,
-		hintBar:        hintBar,
-		commandPalette: palette,
-		activeProvider: activeProvider,
-		activeModel:    activeModel,
-		aiClient:       aiClient,
-		streamBuf:      &strings.Builder{},
+		bgCtx:                 bgCtx,
+		ctx:                   appCtx,
+		store:                 store,
+		globalCfg:             globalCfg,
+		projectCfg:            projectCfg,
+		contextBar:            cb,
+		chatView:              chat,
+		prompt:                prompt,
+		hintBar:               hintBar,
+		commandPalette:        palette,
+		activeProvider:        activeProvider,
+		activeModel:           activeModel,
+		activeReasoningEffort: activeReasoningEffort,
+		aiClient:              aiClient,
+		streamBuf:             &strings.Builder{},
 	}
 }
 
@@ -543,6 +546,10 @@ func (a *App) handleModelsLoaded(msg ModelsLoadedMsg) (tea.Model, tea.Cmd) {
 
 	a.modelPicker = NewModelPicker(msg.Models, a.activeModel, provider, a.width, a.chatViewHeight())
 	a.modelPicker.activeEffort = a.activeReasoningEffort
+	if a.globalCfg != nil {
+		a.modelPicker.configuredModel = a.globalCfg.ResolveModelForProvider(provider)
+		a.modelPicker.configuredEffort = a.globalCfg.ResolveReasoningEffortForProvider(provider)
+	}
 	return a, nil
 }
 
@@ -551,16 +558,20 @@ func (a *App) handleModelSelected(msg ModelSelectedMsg) (tea.Model, tea.Cmd) {
 	a.modelPicker = nil
 	a.activeModel = msg.Model.ID
 	a.activeReasoningEffort = msg.ReasoningEffort
-	label := msg.Model.ID
-	if msg.ReasoningEffort != "" {
-		label += " (" + msg.ReasoningEffort + ")"
-	}
+	label := modelLabel(msg.Model.ID, msg.ReasoningEffort)
 	a.contextBar.SetModel(label)
 	a.chatView.AddMessage(ChatMessage{
 		Role:    RoleSystem,
 		Content: fmt.Sprintf("Model set to %s", label),
 	})
 	return a, nil
+}
+
+func modelLabel(model, effort string) string {
+	if model != "" && effort != "" {
+		return model + " (" + effort + ")"
+	}
+	return model
 }
 
 // chatViewHeight returns the current height available for the chat area.

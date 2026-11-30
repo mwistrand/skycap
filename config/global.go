@@ -35,13 +35,15 @@ type StorageConfig struct {
 // WriteSecret. omitempty so cleared values disappear from the file
 // after migration rather than lingering as `api_key = ""`.
 type AnthropicConfig struct {
-	APIKey string `toml:"api_key,omitempty"`
-	Model  string `toml:"model,omitempty"`
+	APIKey          string `toml:"api_key,omitempty"`
+	Model           string `toml:"model,omitempty"`
+	ReasoningEffort string `toml:"reasoning_effort,omitempty"`
 }
 
-// CodexConfig holds the optional Codex model; Codex manages its own credentials.
+// CodexConfig holds Codex defaults; Codex manages its own credentials.
 type CodexConfig struct {
-	Model string `toml:"model,omitempty"`
+	Model           string `toml:"model,omitempty"`
+	ReasoningEffort string `toml:"reasoning_effort,omitempty"`
 }
 
 // DefaultsConfig holds default preferences for new projects.
@@ -54,14 +56,16 @@ type DefaultsConfig struct {
 // GeminiConfig holds Google Gemini API credentials. See AnthropicConfig
 // for the keychain migration policy on APIKey.
 type GeminiConfig struct {
-	APIKey string `toml:"api_key,omitempty"`
-	Model  string `toml:"model,omitempty"`
+	APIKey          string `toml:"api_key,omitempty"`
+	Model           string `toml:"model,omitempty"`
+	ReasoningEffort string `toml:"reasoning_effort,omitempty"`
 }
 
 // OllamaConfig holds Ollama connection settings.
 type OllamaConfig struct {
-	BaseURL string `toml:"base_url"`
-	Model   string `toml:"model,omitempty"`
+	BaseURL         string `toml:"base_url"`
+	Model           string `toml:"model,omitempty"`
+	ReasoningEffort string `toml:"reasoning_effort,omitempty"`
 }
 
 // IntegrationsConfig holds third-party integration credentials.
@@ -333,6 +337,23 @@ func (c *GlobalConfig) ResolveModelForProvider(provider string) string {
 		return c.Defaults.Model
 	}
 	return ""
+}
+
+// ResolveReasoningEffortForProvider returns the provider's configured effort.
+// An empty value leaves effort selection to the provider.
+func (c *GlobalConfig) ResolveReasoningEffortForProvider(provider string) string {
+	switch provider {
+	case "anthropic":
+		return c.Anthropic.ReasoningEffort
+	case "codex":
+		return c.Codex.ReasoningEffort
+	case "gemini":
+		return c.Gemini.ReasoningEffort
+	case "ollama":
+		return c.Ollama.ReasoningEffort
+	default:
+		return ""
+	}
 }
 
 // ResolveStorageBackend returns the configured storage backend, defaulting

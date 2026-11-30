@@ -167,23 +167,39 @@ backend = "sqlcipher"             # "sqlcipher" (default, encrypted) or "sqlite"
 [anthropic]
 api_key = "sk-ant-..."
 # model = "claude-opus-4-6"          # optional per-provider default model
+# reasoning_effort = "high"         # optional; must be supported by the model
 
 [codex]
 # model = "your-model-id"         # optional; choose from /model list after sign-in
+# reasoning_effort = "high"
 
 [gemini]
 api_key = "your-gemini-api-key"
 # model = "gemini-2.5-pro"
+# reasoning_effort = "medium"
 
 [ollama]
 base_url = "http://localhost:11434"
 # model = "llama3.2"
+# reasoning_effort = "medium"     # only for a model with reasoning controls
 
 [integrations.jira]
 base_url = "https://myorg.atlassian.net"
 email = "you@example.com"
 api_token = "your-jira-api-token"
 ```
+
+Set `reasoning_effort` alongside `model` in a provider's section to use both at startup and when switching to that provider. For example:
+
+```toml
+[codex]
+model = "your-model-id"
+reasoning_effort = "high"
+```
+
+The effort applies to that provider's configured model, including a model resolved from `[defaults].model` when it is the default provider. Omit `reasoning_effort` or set it to `""` to use the provider's default. Levels are model-specific and forwarded as written; use `/model list` to inspect the known choices. An effort without a configured model is not applied automatically.
+
+`/model <name>` restores the configured effort when `<name>` matches the configured model; other models use their provider default. The picker preselects a supported configured effort for that model, while your current session's selection takes precedence. Picker changes, including “Provider default,” last for the session and do not rewrite the config. Restart Skycap to reload config changes.
 
 #### API key storage
 
@@ -237,7 +253,7 @@ If the browser callback reports `state mismatch` or `invalid_request`, run `/log
 
 Use `/login cancel` to stop a pending login and `/model list` to reopen the picker. After selecting a model with reasoning controls, choose its reasoning effort (such as low, medium, high, or other model-specific levels). Escape returns to the model list. The selected effort appears beside the model and applies to requests for the current app session.
 
-The same picker supports Claude's advertised effort capabilities, [Gemini's documented thinking levels](https://ai.google.dev/gemini-api/docs/openai#thinking), and Ollama's advertised thinking controls. Models without known controls skip this step. Selecting “Provider default” leaves the setting to the provider; `/model <name>` also uses the provider default. Gemini models absent from the supported catalog do not offer effort choices.
+The same picker supports Claude's advertised effort capabilities, [Gemini's documented thinking levels](https://ai.google.dev/gemini-api/docs/openai#thinking), and Ollama's advertised thinking controls. Models without known controls skip this step. Selecting “Provider default” leaves the setting to the provider. Gemini models absent from the supported catalog do not offer effort choices. Set `reasoning_effort` beside the provider's `model` in the global config to keep a default across app sessions.
 
 Run `skycap setup` and choose `codex` to save it as your default; leave the model blank to choose after login.
 

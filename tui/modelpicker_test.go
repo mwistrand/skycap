@@ -115,6 +115,96 @@ func TestModelAndProviderSwitchClearReasoningEffort(t *testing.T) {
 	}
 }
 
+func TestConfiguredModelReasoningEffort(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("SKYCAP_PROVIDER", "codex")
+	base := newTestApp(t)
+	cfg := &config.GlobalConfig{Defaults: config.DefaultsConfig{Provider: "codex", Model: "configured-model"}, Codex: config.CodexConfig{ReasoningEffort: "high"}}
+	app := NewApp(context.Background(), base.ctx, base.store, cfg, nil)
+	app.contextBar.SetWidth(120)
+	if app.activeModel != "configured-model" || app.activeReasoningEffort != "high" || !strings.Contains(app.contextBar.View(), "configured-model (high)") {
+		t.Fatalf("startup model=%q effort=%q view=%s", app.activeModel, app.activeReasoningEffort, app.contextBar.View())
+	}
+	provider := &reasoningProvider{}
+	app.aiClient = provider
+	cmd := app.applyCommandResult(&CommandResult{StreamRequest: &ai.CompletionRequest{}})
+	cmd()
+	app.endStream()
+	app.streaming = false
+	if provider.request.Model != "configured-model" || provider.request.ReasoningEffort != "high" {
+		t.Fatalf("configured request = %+v", provider.request)
+	}
+	for _, command := range []string{"/model other", "/model configured-model", "/provider ollama", "/provider codex"} {
+		result, _ := app.tryDispatchCommand(command)
+		if result.Err != nil {
+			t.Fatal(result.Err)
+		}
+		want := ""
+		if app.activeModel == "configured-model" {
+			want = "high"
+		}
+		if app.activeReasoningEffort != want {
+			t.Fatalf("%s effort = %q, want %q", command, app.activeReasoningEffort, want)
+		}
+		if want != "" && (!strings.Contains(app.contextBar.View(), "(high)") || !strings.Contains(result.ChatMessages[0].Content, "high")) {
+			t.Fatalf("%s did not display configured effort", command)
+		}
+	}
+}
+
+func TestConfiguredEffortInModelPicker(t *testing.T) {
+	app := newTestApp(t)
+	app.activeProvider = "codex"
+	app.activeModel = "other"
+	app.globalCfg = &config.GlobalConfig{Codex: config.CodexConfig{Model: "configured", ReasoningEffort: "high"}}
+	model := ai.ModelInfo{ID: "configured", DefaultReasoningEffort: "low", SupportedReasoningEfforts: []ai.ReasoningEffortOption{{Effort: "low"}, {Effort: "high"}}}
+	app.Update(ModelsLoadedMsg{Provider: "codex", Models: []ai.ModelInfo{model}})
+	app.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if app.modelPicker.effortCursor != 1 || !strings.Contains(app.modelPicker.View(), "[configured]") {
+		t.Fatalf("configured effort was not preselected: %s", app.modelPicker.View())
+	}
+	app.Update(tea.KeyMsg{Type: tea.KeyUp})
+	_, cmd := app.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	app.Update(cmd())
+	if app.activeReasoningEffort != "low" || app.globalCfg.Codex.ReasoningEffort != "high" {
+		t.Fatal("picker should override effort for this session without changing config")
+	}
+	app.Update(ModelsLoadedMsg{Provider: "codex", Models: []ai.ModelInfo{model}})
+	app.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if app.modelPicker.effortCursor != 0 {
+		t.Fatal("current session effort should take precedence over config")
+	}
+}
+
+func TestModelPickerConfiguredEffortFallback(t *testing.T) {
+	model := ai.ModelInfo{ID: "configured", DefaultReasoningEffort: "high", SupportedReasoningEfforts: []ai.ReasoningEffortOption{{Effort: "low"}, {Effort: "medium"}, {Effort: "high"}}}
+	picker := NewModelPicker([]ai.ModelInfo{model}, "", "codex", 80, 20)
+	picker.configuredModel, picker.configuredEffort = model.ID, "unsupported"
+	picker.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if picker.effortCursor != 2 {
+		t.Fatal("unsupported configured effort should fall back to model default")
+	}
+
+	model.SupportedReasoningEfforts = append([]ai.ReasoningEffortOption{{Description: "Provider default"}}, model.SupportedReasoningEfforts...)
+	picker = NewModelPicker([]ai.ModelInfo{model}, model.ID, "gemini", 80, 20)
+	picker.configuredModel, picker.configuredEffort = model.ID, "high"
+	picker.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if picker.effortCursor != 0 {
+		t.Fatal("explicit provider default should take precedence over configured effort")
+	}
+}
+
+func TestConfiguredEffortWithoutModel(t *testing.T) {
+	t.Setenv("SKYCAP_PROVIDER", "codex")
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	base := newTestApp(t)
+	cfg := &config.GlobalConfig{Codex: config.CodexConfig{ReasoningEffort: "high"}}
+	app := NewApp(context.Background(), base.ctx, base.store, cfg, nil)
+	if app.activeModel != "" || app.activeReasoningEffort != "" {
+		t.Fatal("effort without a configured model should not be applied")
+	}
+}
+
 func TestModelPickerCursorDefaultsToFirst(t *testing.T) {
 	models := []ai.ModelInfo{
 		{ID: "model-a", Name: "Model A"},

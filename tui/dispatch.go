@@ -3085,8 +3085,12 @@ func (a *App) handleModelCmd(_ context.Context, args []string) *CommandResult {
 	newModel := args[0]
 	a.activeModel = newModel
 	a.activeReasoningEffort = ""
-	a.contextBar.SetModel(newModel)
-	return sysMsg(fmt.Sprintf("Switched to model: %s", newModel))
+	if a.globalCfg != nil && newModel == a.globalCfg.ResolveModelForProvider(provider) {
+		a.activeReasoningEffort = a.globalCfg.ResolveReasoningEffortForProvider(provider)
+	}
+	label := modelLabel(newModel, a.activeReasoningEffort)
+	a.contextBar.SetModel(label)
+	return sysMsg(fmt.Sprintf("Switched to model: %s", label))
 }
 
 // handleProviderCmd switches the active AI provider.
@@ -3154,8 +3158,10 @@ func (a *App) handleProviderCmd(_ context.Context, args []string) *CommandResult
 	defaultModel := a.globalCfg.ResolveModelForProvider(name)
 	if defaultModel != "" {
 		a.activeModel = defaultModel
-		a.contextBar.SetModel(defaultModel)
-		return sysMsg(fmt.Sprintf("Switched to provider: %s (model: %s)", name, defaultModel))
+		a.activeReasoningEffort = a.globalCfg.ResolveReasoningEffortForProvider(name)
+		label := modelLabel(defaultModel, a.activeReasoningEffort)
+		a.contextBar.SetModel(label)
+		return sysMsg(fmt.Sprintf("Switched to provider: %s (model: %s)", name, label))
 	}
 
 	// No default model — fetch models and open the picker.
