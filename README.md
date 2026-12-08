@@ -91,6 +91,8 @@ skycap version
 
 Typing `/` in the prompt opens an autocomplete palette. Use the arrow keys to navigate, Tab or Enter to complete, and Escape to dismiss.
 
+Scroll over the chat with your mouse wheel or trackpad, or use Page Up/Page Down to read earlier messages. New output preserves your position while you read; scroll back to the bottom to follow responses automatically. Hold Shift while selecting text if your terminal requires it with mouse capture enabled.
+
 Outside the autocomplete palette, Up/Down recall submitted commands and prompts from the current run. Down past the newest entry restores your unfinished draft. In multiline input, arrow keys move between lines; history navigation starts at the first or last visual line. Recalled entries stay editable, and history is cleared when Skycap exits.
 
 ### Evidence notebook

@@ -7,10 +7,10 @@ import (
 
 func TestHintBarViewContainsExpectedHints(t *testing.T) {
 	h := NewHintBar()
-	h.SetWidth(120)
+	h.SetWidth(160)
 
 	view := h.View()
-	for _, hint := range []string{"/product", "/feature", "/help"} {
+	for _, hint := range []string{"Wheel/PgUp/PgDn scroll", "/product", "/feature", "/help"} {
 		if !strings.Contains(view, hint) {
 			t.Errorf("expected %q in hint bar output", hint)
 		}

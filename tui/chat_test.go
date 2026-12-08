@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -36,6 +37,37 @@ func TestReplaceLastAIMessageUpdatesContent(t *testing.T) {
 	}
 }
 
+func TestChatUpdatesPreserveScrollPosition(t *testing.T) {
+	for _, update := range []struct {
+		name  string
+		apply func(*ChatView)
+	}{
+		{"new message", func(c *ChatView) { c.AddMessage(ChatMessage{Role: RoleSystem, Content: "new message"}) }},
+		{"streamed response", func(c *ChatView) { c.replaceLastAIMessage(strings.Repeat("more lines\n", 100)) }},
+		{"removed placeholder", func(c *ChatView) { c.replaceLastAIMessage("") }},
+	} {
+		for _, atBottom := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/bottom=%t", update.name, atBottom), func(t *testing.T) {
+				cv := NewChatView(80, 5)
+				cv.AddMessage(ChatMessage{Role: RoleUser, Content: strings.Repeat("earlier message ", 100)})
+				cv.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
+				if !atBottom {
+					cv.viewport.SetYOffset(3)
+				}
+				offset := cv.viewport.YOffset
+				update.apply(&cv)
+				if atBottom {
+					if !cv.viewport.AtBottom() {
+						t.Fatal("chat stopped following new content at the bottom")
+					}
+				} else if cv.viewport.YOffset != offset {
+					t.Fatalf("update moved chat from %d to %d", offset, cv.viewport.YOffset)
+				}
+			})
+		}
+	}
+}
+
 func TestSetSizeSkipsRerenderOnHeightOnly(t *testing.T) {
 	cv := NewChatView(80, 20)
 	cv.AddMessage(ChatMessage{Role: RoleUser, Content: "test"})
@@ -59,17 +91,27 @@ func TestSetSizeSkipsRerenderOnHeightOnly(t *testing.T) {
 	_ = contentAfterWidth
 }
 
-func TestSetSizePreservesScrollOffset(t *testing.T) {
-	cv := NewChatView(80, 5)
-	for i := 0; i < 10; i++ {
-		cv.AddMessage(ChatMessage{Role: RoleUser, Content: "message"})
-	}
-	cv.viewport.SetYOffset(3)
-
-	cv.SetSize(80, 4)
-
-	if got := cv.viewport.YOffset; got != 3 {
-		t.Errorf("YOffset = %d, want 3", got)
+func TestSetSizePreservesScrollPosition(t *testing.T) {
+	for _, size := range []struct{ width, height int }{
+		{80, 10}, {80, 30}, {40, 20}, {120, 20}, {40, 10},
+	} {
+		for _, atBottom := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%dx%d/bottom=%t", size.width, size.height, atBottom), func(t *testing.T) {
+				cv := NewChatView(80, 20)
+				cv.AddMessage(ChatMessage{Role: RoleUser, Content: strings.Repeat("word ", 1000)})
+				if !atBottom {
+					cv.viewport.SetYOffset(3)
+				}
+				cv.SetSize(size.width, size.height)
+				if atBottom {
+					if !cv.viewport.AtBottom() {
+						t.Fatal("resize stopped automatic following")
+					}
+				} else if got := cv.viewport.YOffset; got != 3 {
+					t.Errorf("YOffset = %d, want 3", got)
+				}
+			})
+		}
 	}
 }
 

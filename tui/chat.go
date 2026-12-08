@@ -38,10 +38,11 @@ func NewChatView(width, height int) ChatView {
 	}
 }
 
-// SetSize updates the viewport dimensions while preserving the scroll position.
+// SetSize preserves bottom-following or the reader's scroll position on resize.
 // When only the height changes (e.g., prompt grows/shrinks during typing), the
 // content is unchanged so we skip the expensive rerender.
 func (c *ChatView) SetSize(width, height int) {
+	atBottom := c.viewport.AtBottom()
 	offset := c.viewport.YOffset
 	widthChanged := c.width != width
 	c.width = width
@@ -51,7 +52,11 @@ func (c *ChatView) SetSize(width, height int) {
 	if widthChanged {
 		c.rerender()
 	}
-	c.viewport.SetYOffset(offset)
+	if atBottom {
+		c.viewport.GotoBottom()
+	} else {
+		c.viewport.SetYOffset(offset)
+	}
 }
 
 // SetFeatureMode controls the user badge color. The change takes effect on the
@@ -60,14 +65,13 @@ func (c *ChatView) SetFeatureMode(featureMode bool) {
 	c.inFeatureMode = featureMode
 }
 
-// AddMessage appends a message and scrolls to the bottom.
+// AddMessage appends a message, following new content only when already at the bottom.
 func (c *ChatView) AddMessage(msg ChatMessage) {
 	if msg.Time.IsZero() {
 		msg.Time = time.Now()
 	}
 	c.messages = append(c.messages, msg)
 	c.rerender()
-	c.viewport.GotoBottom()
 }
 
 // replaceLastAIMessage finds the most recent AI message and replaces its content.
@@ -83,7 +87,6 @@ func (c *ChatView) replaceLastAIMessage(content string) {
 				c.messages[i].Content = content
 			}
 			c.rerender()
-			c.viewport.GotoBottom()
 			return
 		}
 	}
@@ -103,6 +106,8 @@ func (c *ChatView) View() string {
 
 // rerender rebuilds the viewport content from all messages.
 func (c *ChatView) rerender() {
+	atBottom := c.viewport.AtBottom()
+	offset := c.viewport.YOffset
 	var lines []string
 	maxContentWidth := c.width - 4 // leave room for borders/padding
 
@@ -119,6 +124,11 @@ func (c *ChatView) rerender() {
 	}
 
 	c.viewport.SetContent(strings.Join(lines, "\n"))
+	if atBottom {
+		c.viewport.GotoBottom()
+	} else {
+		c.viewport.SetYOffset(offset)
+	}
 }
 
 func (c *ChatView) renderMessage(msg ChatMessage, maxWidth int) string {

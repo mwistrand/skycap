@@ -90,7 +90,7 @@ func runTUI() error {
 	defer cancelBg()
 
 	app := tui.NewApp(bgCtx, appCtx, store, globalCfg, projectCfg)
-	p := tea.NewProgram(app, tea.WithAltScreen())
+	p := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
 
 	// Enable the Kitty keyboard protocol (flags=1: disambiguate escape
 	// codes) so terminals like Ghostty send distinct sequences for

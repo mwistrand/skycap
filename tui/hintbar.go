@@ -42,6 +42,8 @@ func (h *HintBar) View() string {
 		hints = []string{newlineHint, "/product", "/feature", "/generate", "/model", "/session", "/status", "/help"}
 	}
 
+	hints = append([]string{"Wheel/PgUp/PgDn scroll"}, hints...)
+
 	var styled []string
 	for _, hint := range hints {
 		styled = append(styled, StyleHintKey.Render(hint))

@@ -90,6 +90,110 @@ func TestTypingDoesNotScrollChat(t *testing.T) {
 	}
 }
 
+func TestMouseScrollDuringStreaming(t *testing.T) {
+	app := newTestApp(t)
+	app.ready = true
+	app.streaming = true
+	app.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
+	app.Update(StreamTokenMsg{Token: strings.Repeat("chat line\n", 100)})
+	bottom := app.chatView.viewport.YOffset
+	app.Update(tea.MouseMsg{X: 10, Y: 5, Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp})
+	offset := app.chatView.viewport.YOffset
+	if offset >= bottom {
+		t.Fatal("mouse wheel did not scroll chat up")
+	}
+	app.Update(StreamTokenMsg{Token: "more text\n"})
+	if got := app.chatView.viewport.YOffset; got != offset {
+		t.Fatalf("streaming moved chat from %d to %d", offset, got)
+	}
+	for i := 0; i < 100 && !app.chatView.viewport.AtBottom(); i++ {
+		app.Update(tea.MouseMsg{X: 10, Y: 5, Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
+	}
+	if !app.chatView.viewport.AtBottom() {
+		t.Fatal("mouse wheel did not return chat to the bottom")
+	}
+	app.Update(StreamTokenMsg{Token: "latest text\n", Done: true})
+	if !app.chatView.viewport.AtBottom() {
+		t.Fatal("chat did not resume following new output")
+	}
+}
+
+func TestStreamingScrollPositionSurvivesLayoutChanges(t *testing.T) {
+	for _, change := range []struct {
+		name string
+		msg  tea.Msg
+	}{
+		{"terminal resize", tea.WindowSizeMsg{Width: 60, Height: 18}},
+		{"command palette", tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}}},
+		{"prompt newline", tea.KeyMsg{Type: tea.KeyEnter, Alt: true}},
+	} {
+		for _, position := range []string{"following", "scrolled up"} {
+			t.Run(change.name+"/"+position, func(t *testing.T) {
+				app := newTestApp(t)
+				app.ready = true
+				app.streaming = true
+				app.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: "..."})
+				app.Update(StreamTokenMsg{Token: strings.Repeat("chat line\n", 100)})
+				if position == "scrolled up" {
+					app.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+				}
+				offset := app.chatView.viewport.YOffset
+				height := app.chatView.height
+				app.Update(change.msg)
+				if app.chatView.height >= height {
+					t.Fatal("layout change did not reduce chat height")
+				}
+				checkPosition := func() {
+					t.Helper()
+					if position == "following" {
+						if !app.chatView.viewport.AtBottom() {
+							t.Fatal("layout change stopped automatic following")
+						}
+					} else if got := app.chatView.viewport.YOffset; got != offset {
+						t.Fatalf("layout change moved chat from %d to %d", offset, got)
+					}
+				}
+				checkPosition()
+				app.Update(StreamTokenMsg{Token: "more text\n"})
+				checkPosition()
+			})
+		}
+	}
+}
+
+func TestMouseScrollOnlyTargetsVisibleChat(t *testing.T) {
+	for _, area := range []string{"header", "prompt", "palette", "outside", "model picker", "login"} {
+		t.Run(area, func(t *testing.T) {
+			app := newTestApp(t)
+			app.ready = true
+			app.chatView.AddMessage(ChatMessage{Role: RoleAI, Content: strings.Repeat("chat line\n", 100)})
+			msg := tea.MouseMsg{X: 10, Y: 5, Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp}
+			switch area {
+			case "header":
+				msg.Y = 2
+			case "prompt":
+				msg.Y = app.height - 2
+			case "palette":
+				app.prompt.input.SetValue("/")
+				app.commandPalette.Update("/")
+				app.layout()
+				msg.Y = 3 + app.chatView.height
+			case "outside":
+				msg.X = app.width
+			case "model picker":
+				app.modelPicker = &ModelPicker{}
+			case "login":
+				app.loginCancel = func() {}
+			}
+			offset := app.chatView.viewport.YOffset
+			app.Update(msg)
+			if got := app.chatView.viewport.YOffset; got != offset {
+				t.Fatalf("scroll over %s moved chat from %d to %d", area, offset, got)
+			}
+		})
+	}
+}
+
 func TestCommandHistoryThroughPalette(t *testing.T) {
 	app := newTestApp(t)
 	app.ready = true

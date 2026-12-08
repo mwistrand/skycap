@@ -273,6 +273,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 		return a, nil
 
+	case tea.MouseMsg:
+		const chatTop = 3 // title, context bar, and separator
+		if a.modelPicker != nil || a.loginCancel != nil ||
+			msg.X < 0 || msg.X >= a.width || msg.Y < chatTop || msg.Y >= chatTop+a.chatView.height {
+			return a, nil
+		}
+		_, cmd := a.chatView.Update(msg)
+		return a, cmd
+
 	case tea.KeyMsg:
 		// When the model picker is active, delegate all keys to it.
 		if a.modelPicker != nil {
