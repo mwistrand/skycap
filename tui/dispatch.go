@@ -647,7 +647,7 @@ func (a *App) handleArtifactCmd(ctx context.Context, args []string) *CommandResu
 // handleProductCmd dispatches /product subcommands.
 func (a *App) handleProductCmd(ctx context.Context, args []string) *CommandResult {
 	if len(args) == 0 {
-		return &CommandResult{Err: fmt.Errorf("usage: /product <new|open|list|info>")}
+		return &CommandResult{Err: fmt.Errorf("usage: /product <new|open|list|info|delete>")}
 	}
 
 	switch args[0] {
@@ -690,6 +690,12 @@ func (a *App) handleProductCmd(ctx context.Context, args []string) *CommandResul
 
 	case "new":
 		return a.handleProductNew(ctx, args)
+
+	case "delete":
+		if len(args) < 2 || len(args) > 3 || args[1] == "" || (len(args) == 3 && args[2] != "confirm") {
+			return &CommandResult{Err: fmt.Errorf("usage: /product delete <slug> [confirm]")}
+		}
+		return a.deleteProduct(ctx, args[1], len(args) == 3, "/product delete")
 
 	case "info":
 		if a.ctx == nil || a.ctx.ProductSlug == "" {
@@ -3005,7 +3011,7 @@ func (a *App) handleResetCmd(ctx context.Context, args []string) *CommandResult 
 	case 0:
 		return a.resetAll(ctx, confirmed)
 	case 1:
-		return a.resetProduct(ctx, target[0], confirmed)
+		return a.deleteProduct(ctx, target[0], confirmed, "/reset")
 	case 2:
 		return a.resetFeature(ctx, target[0], target[1], confirmed)
 	default:
@@ -3051,7 +3057,7 @@ func (a *App) resetAll(ctx context.Context, confirmed bool) *CommandResult {
 	return result
 }
 
-func (a *App) resetProduct(ctx context.Context, slug string, confirmed bool) *CommandResult {
+func (a *App) deleteProduct(ctx context.Context, slug string, confirmed bool, command string) *CommandResult {
 	p, err := a.store.GetProduct(ctx, slug)
 	if err != nil {
 		return &CommandResult{Err: err}
@@ -3064,8 +3070,8 @@ func (a *App) resetProduct(ctx context.Context, slug string, confirmed bool) *Co
 		return sysMsg(fmt.Sprintf(
 			"WARNING: This will permanently delete product %q and all its features, sessions, and generated artifacts. "+
 				"Configuration files and project-level files are not affected.\n\n"+
-				"Type /reset %s confirm to proceed.",
-			p.Name, slug))
+				"Type %s %s confirm to proceed.",
+			p.Name, command, slug))
 	}
 
 	files, err := a.store.ListGeneratedFiles(ctx, p.ID, "")
@@ -3280,7 +3286,8 @@ func (a *App) handleProviderCmd(_ context.Context, args []string) *CommandResult
 // handleHelpCmd shows help text.
 func (a *App) handleHelpCmd(args []string) *CommandResult {
 	help := `Available commands:
-  /product <new|open|list|info>   Manage products
+  /product <new|open|list|info|delete>
+                                  Manage products (delete requires confirm)
   /feature <new|open|list|info>   Manage features
   /evidence <paste|file|url|...>  Import and review evidence
   /research <plan|observe|review|history|show>
@@ -3418,6 +3425,12 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 	if result.SetProduct != nil {
 		a.documentID = ""
 		a.ctx.ProductSlug = *result.SetProduct
+		if *result.SetProduct == "" {
+			a.ctx.SessionID = ""
+			a.pendingEvidence = nil
+			a.contextBar.SetProduct("")
+			a.prompt.SetProduct("")
+		}
 		if p, err := a.store.GetProduct(context.Background(), *result.SetProduct); err == nil && p != nil {
 			a.contextBar.SetProduct(p.Name)
 			a.prompt.SetProduct(p.Name)

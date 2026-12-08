@@ -68,6 +68,18 @@ func TestCommandPalette_FilterSubcommands(t *testing.T) {
 	}
 }
 
+func TestCommandPalette_ProductDelete(t *testing.T) {
+	cp := NewCommandPalette()
+	cp.Update("/product del")
+	completed, leaf := cp.Complete()
+	if !cp.Visible() || completed != "/product delete" || !leaf {
+		t.Fatalf("product delete completion: visible=%v, text=%q, leaf=%v", cp.Visible(), completed, leaf)
+	}
+	if !strings.Contains(cp.Matches()[0].Description, "confirm") {
+		t.Fatal("delete completion should mention confirmation")
+	}
+}
+
 func TestCommandPalette_NoMatchHides(t *testing.T) {
 	cp := NewCommandPalette()
 	cp.Update("/zzz")

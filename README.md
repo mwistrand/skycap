@@ -68,7 +68,7 @@ skycap version
 | Command | Description |
 |---------|-------------|
 | `/init {product name}` | Create `.skycaprc` |
-| `/product <new\|open\|list\|info>` | Manage products |
+| `/product <new\|open\|list\|info\|delete>` | Manage products (delete requires `confirm`) |
 | `/feature <new\|open\|list\|info>` | Manage features within a product |
 | `/evidence <paste\|file\|url\|...>` | Import and review sourced evidence |
 | `/research <plan\|observe\|review\|history\|show>` | Plan and review feature research |
@@ -88,6 +88,8 @@ skycap version
 | `/clear` | Clear the chat view |
 | `/help` | List available commands |
 | `/exit` | Exit the terminal UI |
+
+To delete a project (called a product in Skycap), run `/product delete <slug>`. Review the warning, then run `/product delete <slug> confirm`. This permanently removes the product and its features, sessions, and artifacts. Generated files are removed only when their recorded filesystem identity still matches and no other product owns them. Shared, replaced, and unverified files, external references' files, and project configuration files such as `.skycaprc` stay on disk. Deleting the active product clears the active context; deleting another product preserves it.
 
 Typing `/` in the prompt opens an autocomplete palette. Use the arrow keys to navigate, Tab or Enter to complete, and Escape to dismiss.
 

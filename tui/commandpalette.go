@@ -294,6 +294,7 @@ func defaultCommandRegistry() []CommandEntry {
 				{Name: "open", Description: "Switch to a product"},
 				{Name: "list", Description: "List all products"},
 				{Name: "info", Description: "Show product details"},
+				{Name: "delete", Description: "Delete a product (requires confirm)"},
 			},
 		},
 		{
