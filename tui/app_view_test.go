@@ -89,3 +89,91 @@ func TestTypingDoesNotScrollChat(t *testing.T) {
 		})
 	}
 }
+
+func TestCommandHistoryThroughPalette(t *testing.T) {
+	app := newTestApp(t)
+	app.ready = true
+	for _, entry := range []struct {
+		input    string
+		complete tea.KeyType
+		want     string
+	}{
+		{input: "/help", want: "/help"},
+		{input: "/sta", complete: tea.KeyTab, want: "/status"},
+		{input: "/product li", complete: tea.KeyEnter, want: "/product list"},
+	} {
+		app.prompt.input.SetValue(entry.input)
+		app.commandPalette.Update(entry.input)
+		app.layout()
+		if entry.complete != 0 {
+			app.Update(tea.KeyMsg{Type: entry.complete})
+		}
+		_, cmd := app.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		msgs := collectMsgs(cmd)
+		if len(msgs) != 1 || msgs[0] != (SubmitMsg{Text: entry.want}) {
+			t.Fatalf("submit %q: messages = %#v", entry.input, msgs)
+		}
+		if app.chatView.height != app.chatViewHeight() {
+			t.Fatal("submitting command did not reclaim the palette's space")
+		}
+		app.Update(msgs[0])
+	}
+	for _, step := range []struct {
+		key  tea.KeyType
+		want string
+	}{
+		{tea.KeyUp, "/product list"},
+		{tea.KeyUp, "/status"},
+		{tea.KeyUp, "/help"},
+		{tea.KeyDown, "/status"},
+		{tea.KeyDown, "/product list"},
+		{tea.KeyDown, ""},
+	} {
+		app.Update(tea.KeyMsg{Type: step.key})
+		if got := app.prompt.input.Value(); got != step.want {
+			t.Fatalf("%s: input = %q, want %q", step.key, got, step.want)
+		}
+		if app.commandPalette.Visible() {
+			t.Fatal("history recall opened the palette and took over arrow keys")
+		}
+	}
+	app.Update(tea.KeyMsg{Type: tea.KeyUp})
+	app.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	if !app.commandPalette.Visible() {
+		t.Fatal("editing recalled command did not reopen autocomplete")
+	}
+}
+
+func TestPaletteArrowsTakePriorityOverHistory(t *testing.T) {
+	app := newTestApp(t)
+	app.prompt.input.SetValue("previous")
+	app.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	app.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if app.commandPalette.Selected() != 1 || app.prompt.input.Value() != "/" {
+		t.Fatal("Down did not navigate autocomplete")
+	}
+	app.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if app.commandPalette.Selected() != 0 || app.prompt.input.Value() != "/" {
+		t.Fatal("Up did not navigate autocomplete")
+	}
+}
+
+func TestAltEnterWithPaletteDoesNotSubmit(t *testing.T) {
+	app := newTestApp(t)
+	app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/help")})
+	_, cmd := app.Update(tea.KeyMsg{Type: tea.KeyEnter, Alt: true})
+	for _, msg := range collectMsgs(cmd) {
+		if _, ok := msg.(SubmitMsg); ok {
+			t.Fatal("Alt+Enter submitted instead of inserting a newline")
+		}
+	}
+	if got := app.prompt.input.Value(); got != "/help\n" {
+		t.Fatalf("Alt+Enter input = %q, want /help followed by newline", got)
+	}
+	app.prompt.input.Reset()
+	app.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if got := app.prompt.input.Value(); got != "" {
+		t.Fatalf("Alt+Enter added %q to history", got)
+	}
+}

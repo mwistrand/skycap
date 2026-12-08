@@ -155,6 +155,159 @@ func TestAltEnterDoesNotSubmit(t *testing.T) {
 	}
 }
 
+func TestPromptHistoryNavigation(t *testing.T) {
+	p := NewPromptInput()
+	p.SetWidth(80)
+	for _, text := range []string{"  first prompt  ", "/status", " \t "} {
+		p.input.SetValue(text)
+		p.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	p.input.SetValue("unfinished 日本語")
+	for _, step := range []struct {
+		key  tea.KeyType
+		want string
+	}{
+		{tea.KeyDown, "unfinished 日本語"},
+		{tea.KeyUp, "/status"},
+		{tea.KeyUp, "first prompt"},
+		{tea.KeyUp, "first prompt"},
+		{tea.KeyDown, "/status"},
+		{tea.KeyDown, "unfinished 日本語"},
+		{tea.KeyDown, "unfinished 日本語"},
+	} {
+		_, cmd := p.Update(tea.KeyMsg{Type: step.key})
+		if got := p.input.Value(); got != step.want {
+			t.Fatalf("%s: input = %q, want %q", step.key, got, step.want)
+		}
+		if cmd != nil {
+			if _, ok := cmd().(SubmitMsg); ok {
+				t.Fatal("history navigation submitted input")
+			}
+		}
+	}
+}
+
+func TestPromptHistoryEmpty(t *testing.T) {
+	p := NewPromptInput()
+	for _, draft := range []string{"", "draft"} {
+		p.input.SetValue(draft)
+		for _, key := range []tea.KeyType{tea.KeyUp, tea.KeyDown} {
+			p.Update(tea.KeyMsg{Type: key})
+			if got := p.input.Value(); got != draft {
+				t.Fatalf("%s: input = %q, want %q", key, got, draft)
+			}
+		}
+	}
+}
+
+func TestPromptHistoryEditAndResubmit(t *testing.T) {
+	p := NewPromptInput()
+	p.input.SetValue("original")
+	p.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	p.Update(tea.KeyMsg{Type: tea.KeyUp})
+	p.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(" edited")})
+	_, cmd := p.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || cmd().(SubmitMsg).Text != "original edited" {
+		t.Fatal("edited history entry was not submitted")
+	}
+	for _, want := range []string{"original edited", "original"} {
+		p.Update(tea.KeyMsg{Type: tea.KeyUp})
+		if got := p.input.Value(); got != want {
+			t.Fatalf("recalled %q, want %q", got, want)
+		}
+	}
+	p.Update(tea.KeyMsg{Type: tea.KeyDown})
+	p.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if got := p.input.Value(); got != "" {
+		t.Fatalf("draft after resubmitting = %q, want empty", got)
+	}
+}
+
+func TestPromptHistoryPreservesMultilineNavigation(t *testing.T) {
+	for _, draft := range []string{"first\nsecond", strings.Repeat("word ", 8)} {
+		t.Run(draft, func(t *testing.T) {
+			p := NewPromptInput()
+			p.SetWidth(30)
+			p.input.SetValue("previous")
+			p.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			p.input.SetValue(draft)
+			p.Update(tea.KeyMsg{Type: tea.KeyUp})
+			if got := p.input.Value(); got != draft {
+				t.Fatalf("Up within multiline input recalled %q", got)
+			}
+			p.Update(tea.KeyMsg{Type: tea.KeyDown})
+			if got := p.input.Value(); got != draft {
+				t.Fatalf("Down within multiline input recalled %q", got)
+			}
+			p.Update(tea.KeyMsg{Type: tea.KeyUp})
+			p.Update(tea.KeyMsg{Type: tea.KeyUp})
+			if got := p.input.Value(); got != "previous" {
+				t.Fatalf("Up at first visual line = %q, want previous", got)
+			}
+			p.Update(tea.KeyMsg{Type: tea.KeyDown})
+			if got := p.input.Value(); got != draft {
+				t.Fatalf("restored draft = %q, want %q", got, draft)
+			}
+			if p.Height() != 2 {
+				t.Fatalf("restored draft height = %d, want 2", p.Height())
+			}
+		})
+	}
+}
+
+func TestPromptHistoryKeepsCursorVisible(t *testing.T) {
+	for _, content := range []struct {
+		name string
+		text string
+	}{
+		{"multiline", "one\ntwo\nthree\nfour\nTAIL"},
+		{"wrapped", strings.Repeat("word ", 20) + "TAIL"},
+	} {
+		for _, restoreDraft := range []bool{false, true} {
+			name := "recall"
+			if restoreDraft {
+				name = "draft"
+			}
+			t.Run(content.name+"/"+name, func(t *testing.T) {
+				p := NewPromptInput()
+				p.SetWidth(24)
+				p.SetMaxHeight(3)
+				if restoreDraft {
+					p.input.SetValue("previous")
+					p.Update(tea.KeyMsg{Type: tea.KeyEnter})
+					p.input.SetValue(content.text)
+					p.Update(tea.KeyMsg{Type: tea.KeyCtrlHome})
+					p.Update(tea.KeyMsg{Type: tea.KeyUp})
+					p.View()
+					p.Update(tea.KeyMsg{Type: tea.KeyDown})
+				} else {
+					p.input.SetValue(content.text)
+					p.Update(tea.KeyMsg{Type: tea.KeyEnter})
+					p.View()
+					p.Update(tea.KeyMsg{Type: tea.KeyUp})
+				}
+				if got := p.input.Value(); got != content.text {
+					t.Fatalf("input = %q, want %q", got, content.text)
+				}
+				if p.Height() != 3 {
+					t.Fatalf("height = %d, want 3", p.Height())
+				}
+				line := p.input.LineInfo()
+				if p.input.Line() != p.input.LineCount()-1 || line.RowOffset != line.Height-1 {
+					t.Fatal("cursor is not on the final visual line")
+				}
+				if view := p.View(); !strings.Contains(view, "TAIL") {
+					t.Fatalf("final line containing cursor is hidden:\n%s", view)
+				}
+				p.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'!'}})
+				if p.input.Value() != content.text+"!" || !strings.Contains(p.View(), "TAIL!") {
+					t.Fatal("editing did not append to the visible final line")
+				}
+			})
+		}
+	}
+}
+
 func TestPromptSigilContinuationIndent(t *testing.T) {
 	p := NewPromptInput()
 	p.SetProduct("MyApp")

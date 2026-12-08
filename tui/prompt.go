@@ -12,12 +12,15 @@ import (
 
 // PromptInput is the multi-line text input at the bottom of the TUI.
 type PromptInput struct {
-	input       textarea.Model
-	productName string
-	featureName string
-	width       int
-	maxHeight   int
-	promptWidth int // visual width of the current sigil
+	input        textarea.Model
+	productName  string
+	featureName  string
+	width        int
+	maxHeight    int
+	promptWidth  int // visual width of the current sigil
+	history      []string
+	historyIndex int
+	draft        string
 }
 
 // NewPromptInput creates a focused prompt ready for input.
@@ -90,15 +93,40 @@ func (p *PromptInput) Height() int {
 
 // Update handles key events. Returns a SubmitMsg on Enter.
 func (p *PromptInput) Update(msg tea.Msg) (*PromptInput, tea.Cmd) {
-	if keyMsg, ok := msg.(tea.KeyMsg); ok {
-		if keyMsg.Type == tea.KeyEnter && !keyMsg.Alt {
+	if keyMsg, ok := msg.(tea.KeyMsg); ok && !keyMsg.Alt {
+		switch keyMsg.Type {
+		case tea.KeyEnter:
 			text := strings.TrimSpace(p.input.Value())
 			if text == "" {
 				return p, nil
 			}
+			p.history = append(p.history, text)
+			p.historyIndex = len(p.history)
+			p.draft = ""
 			p.input.Reset()
 			p.resizeToContent()
 			return p, func() tea.Msg { return SubmitMsg{Text: text} }
+		case tea.KeyUp, tea.KeyDown:
+			line := p.input.LineInfo()
+			if keyMsg.Type == tea.KeyUp && p.input.Line() == 0 && line.RowOffset == 0 && p.historyIndex > 0 {
+				if p.historyIndex == len(p.history) {
+					p.draft = p.input.Value()
+				}
+				p.historyIndex--
+			} else if keyMsg.Type == tea.KeyDown && p.input.Line() == p.input.LineCount()-1 && line.RowOffset == line.Height-1 && p.historyIndex < len(p.history) {
+				p.historyIndex++
+			} else {
+				break
+			}
+			text := p.draft
+			if p.historyIndex < len(p.history) {
+				text = p.history[p.historyIndex]
+			}
+			p.input.SetValue(text)
+			p.resizeToContent()
+			// Refresh viewport content before Update scrolls to the cursor.
+			p.input.View()
+			msg = nil
 		}
 	}
 

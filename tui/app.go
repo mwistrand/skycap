@@ -311,20 +311,14 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return a, nil
 			}
 		case tea.KeyEnter:
-			if a.commandPalette.Visible() {
+			if a.commandPalette.Visible() && !msg.Alt {
 				completed, _ := a.commandPalette.Complete()
 				input := a.prompt.input.Value()
-				if completed != "" && input == completed {
-					// Input already matches; submit the command.
-					a.commandPalette.DismissFor(completed)
-					a.prompt.input.Reset()
-					a.prompt.resizeToContent()
-					a.layout()
-					return a, func() tea.Msg { return SubmitMsg{Text: input} }
+				if completed == "" || input != completed {
+					// Input is partial; complete like Tab.
+					a.completePalette()
+					return a, nil
 				}
-				// Input is partial; complete like Tab.
-				a.completePalette()
-				return a, nil
 			}
 		}
 
@@ -459,12 +453,17 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 
 	prevH := a.prompt.Height()
+	prevHistoryIndex := a.prompt.historyIndex
 	p, cmd := a.prompt.Update(msg)
 	a.prompt = *p
 	cmds = append(cmds, cmd)
 
 	// Update command palette based on current input.
 	prevPaletteH := a.commandPalette.Height()
+	if a.prompt.historyIndex != prevHistoryIndex {
+		// Recalled commands keep arrow keys available for history until edited.
+		a.commandPalette.DismissFor(a.prompt.input.Value())
+	}
 	a.commandPalette.Update(a.prompt.input.Value())
 	newPaletteH := a.commandPalette.Height()
 

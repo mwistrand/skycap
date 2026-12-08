@@ -91,6 +91,8 @@ skycap version
 
 Typing `/` in the prompt opens an autocomplete palette. Use the arrow keys to navigate, Tab or Enter to complete, and Escape to dismiss.
 
+Outside the autocomplete palette, Up/Down recall submitted commands and prompts from the current run. Down past the newest entry restores your unfinished draft. In multiline input, arrow keys move between lines; history navigation starts at the first or last visual line. Recalled entries stay editable, and history is cleared when Skycap exits.
+
 ### Evidence notebook
 
 Stage pasted notes or a selected Markdown/text file with `/evidence paste <notes>` or `/evidence file <path>`. Skycap previews the exact material before `/evidence extract` sends it to the configured provider. Extracted quotations, observations, and inferences remain unaccepted until reviewed with `/evidence list`, `/evidence accept`, `/evidence correct`, or `/evidence discard`. `/evidence url <url>` stores a reference without retrieving it.
