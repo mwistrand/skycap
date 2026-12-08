@@ -552,6 +552,8 @@ func (a *App) handleArtifactCmd(ctx context.Context, args []string) *CommandResu
 	switch args[0] {
 	case "open", "revise", "diff", "apply", "history", "discard", "import", "sync":
 		return a.handleDocumentCmd(ctx, args)
+	case "delete":
+		return a.handleArtifactDelete(ctx, args)
 	case "register":
 		if len(args) != 4 {
 			return &CommandResult{Err: fmt.Errorf("usage: /artifact register <type> <title> <path>")}
@@ -1753,10 +1755,12 @@ func artifactHelp() string {
   /artifact discard [type-or-id]
   /artifact import [type-or-id]
   /artifact sync [type-or-id]
+  /artifact delete [type-or-id] [confirm]
 
 Discuss questions after opening. Revise prepares a full Markdown proposal.
 Diff shows changes; apply saves a revision. Import saves editor changes.
 Sync restores the latest saved revision to disk, replacing editor changes.
+Delete permanently removes a document and its history after confirmation.
 Reference @prd or @prd:v1 in chat.
 
 Artifact review
@@ -3290,7 +3294,7 @@ func (a *App) handleHelpCmd(args []string) *CommandResult {
                                   Set product direction and priorities
   /launch <create|draft|check|update|status|show>
                                   Review launch readiness and adoption
-  /artifact <register|show|source|review|update|resolve>
+  /artifact <open|revise|diff|apply|history|discard|import|sync|delete|register|show|source|review|update|resolve>
                                   Track document authority and changes
   /provider [<name>]              Switch AI provider
   /login [open|device|cancel]     Sign in to ChatGPT for Codex

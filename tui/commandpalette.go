@@ -399,6 +399,7 @@ func defaultCommandRegistry() []CommandEntry {
 				{Name: "discard", Description: "Discard pending changes"},
 				{Name: "import", Description: "Save editor changes as a revision"},
 				{Name: "sync", Description: "Restore saved content to disk"},
+				{Name: "delete", Description: "Delete a document (requires confirm)"},
 				{Name: "register", Description: "Register an existing document"},
 				{Name: "show", Description: "Show artifacts and review notes"},
 				{Name: "source", Description: "Mark the source of truth"},

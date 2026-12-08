@@ -11,6 +11,7 @@ import (
 
 	"github.com/mwistrand/skycap/ai"
 	"github.com/mwistrand/skycap/artifactfs"
+	"github.com/mwistrand/skycap/config"
 	"github.com/mwistrand/skycap/db"
 )
 
@@ -29,6 +30,14 @@ func readDocumentFile(d *db.Artifact) (string, error) {
 }
 
 func (a *App) findDocument(ctx context.Context, ref string) (*db.Artifact, error) {
+	d, err := a.findArtifact(ctx, ref)
+	if err == nil && !d.FileOwned {
+		return nil, fmt.Errorf("external references cannot be edited")
+	}
+	return d, err
+}
+
+func (a *App) findArtifact(ctx context.Context, ref string) (*db.Artifact, error) {
 	p, err := a.store.GetProduct(ctx, a.ctx.ProductSlug)
 	if err != nil {
 		return nil, err
@@ -60,13 +69,57 @@ func (a *App) findDocument(ctx context.Context, ref string) (*db.Artifact, error
 	ref = strings.TrimPrefix(ref, "@")
 	for i := len(arts) - 1; i >= 0; i-- {
 		if arts[i].ID == ref || arts[i].Type == ref {
-			if !arts[i].FileOwned {
-				return nil, fmt.Errorf("external references cannot be edited")
-			}
 			return &arts[i], nil
 		}
 	}
 	return nil, fmt.Errorf("document %q not found in active context", ref)
+}
+
+func (a *App) handleArtifactDelete(ctx context.Context, args []string) *CommandResult {
+	confirmed := len(args) > 1 && args[len(args)-1] == "confirm"
+	if confirmed {
+		args = args[:len(args)-1]
+	}
+	if len(args) > 2 {
+		return &CommandResult{Err: fmt.Errorf("usage: /artifact delete [type-or-id] [confirm]")}
+	}
+	ref := a.documentID
+	if len(args) == 2 {
+		ref = args[1]
+	}
+	if ref == "" {
+		return &CommandResult{Err: fmt.Errorf("specify a type or artifact ID, or open a document first")}
+	}
+	d, err := a.findArtifact(ctx, ref)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if !confirmed {
+		return sysMsg(fmt.Sprintf("Permanently delete %q (%s)?\nPath: %s\nThis removes its saved revisions, pending proposal, and linked conversation. Generated files are removed only when exclusively owned and their recorded identity still matches. External references stay on disk.\n\nRun /artifact delete %s confirm to proceed.", d.Title, d.ID, d.FilePath, d.ID))
+	}
+	w, err := a.store.DocumentWork(ctx, d.ID)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	files, err := a.store.DeleteArtifact(ctx, d.ProductID, d.ID)
+	if err != nil {
+		return &CommandResult{Err: fmt.Errorf("delete artifact: %w", err)}
+	}
+	removed, cleanupErr := artifactfs.RemoveVerifiedFiles(files)
+	message := formatResetMsg(fmt.Sprintf("Deleted artifact %q (%s)", d.Title, d.ID), removed, cleanupErr)
+	if removed == 0 {
+		message += " No file was removed; external, shared, replaced, missing, or unverified files are kept."
+	}
+	if a.documentID == d.ID || (w.SessionID != "" && a.dbSession != nil && a.dbSession.ID == w.SessionID) {
+		a.documentID = ""
+		a.session = nil
+		a.dbSession = nil
+		a.ctx.SessionID = ""
+		if err := config.SaveContext(a.ctx); err != nil {
+			message += fmt.Sprintf("\nCould not save context: %v", err)
+		}
+	}
+	return sysMsg(message)
 }
 
 func (a *App) documentHistory(ctx context.Context, d *db.Artifact) ([]db.DocumentRevision, error) {

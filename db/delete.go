@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 
@@ -202,9 +203,13 @@ func scanPaths(rows interface {
 // ListGeneratedFiles excludes locations still referenced outside the reset scope.
 // Compare current file identities too, since multiple paths can refer to one file.
 func (s *SQLiteStore) ListGeneratedFiles(ctx context.Context, productID, featureID string) ([]artifactfs.File, error) {
+	return s.listGeneratedFiles(ctx, productID, featureID, "")
+}
+
+func (s *SQLiteStore) listGeneratedFiles(ctx context.Context, productID, featureID, artifactID string) ([]artifactfs.File, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT project_dir, docs_dir, file_path, file_identity,
-		(? = '' OR product_id = ?) AND (? = '' OR feature_id IS ?) AS in_scope
-		FROM artifacts WHERE file_owned = 1 AND project_dir != ''`, productID, productID, featureID, featureID)
+		(? = '' OR product_id = ?) AND (? = '' OR feature_id IS ?) AND (? = '' OR id = ?) AS in_scope
+		FROM artifacts WHERE file_owned = 1 AND project_dir != ''`, productID, productID, featureID, featureID, artifactID, artifactID)
 	if err != nil {
 		return nil, err
 	}
@@ -242,6 +247,86 @@ func (s *SQLiteStore) ListGeneratedFiles(ctx context.Context, productID, feature
 		if !protected[file.Identity] {
 			files = append(files, file)
 		}
+	}
+	return files, nil
+}
+
+// DeleteArtifact follows reset's database-first cleanup, preserving shared or replaced files.
+func (s *SQLiteStore) DeleteArtifact(ctx context.Context, productID, artifactID string) ([]artifactfs.File, error) {
+	files, err := s.listGeneratedFiles(ctx, productID, "", artifactID)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var sessionID string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(w.session_id,'') FROM artifacts a
+		LEFT JOIN document_work w ON w.artifact_id=a.id WHERE a.id=? AND a.product_id=?`, artifactID, productID).Scan(&sessionID); err != nil {
+		return nil, fmt.Errorf("find artifact %q: %w", artifactID, err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE artifacts SET review_status='needs-review', review_reason=?
+		WHERE id IN (SELECT artifact_id FROM document_inputs WHERE source_id=?
+		AND target_revision=(SELECT MAX(number) FROM document_revisions WHERE artifact_id=document_inputs.artifact_id))`,
+		fmt.Sprintf("Referenced document %s was deleted", artifactID), artifactID); err != nil {
+		return nil, err
+	}
+	// Pending inputs are JSON, so foreign-key cascades cannot invalidate them.
+	rows, err := tx.QueryContext(ctx, `SELECT artifact_id, inputs FROM document_work`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var dependents []string
+	for rows.Next() {
+		var id, data string
+		if err := rows.Scan(&id, &data); err != nil {
+			return nil, err
+		}
+		var inputs []DocumentInput
+		if err := json.Unmarshal([]byte(data), &inputs); err != nil {
+			return nil, fmt.Errorf("read document %s inputs: %w", id, err)
+		}
+		for _, input := range inputs {
+			if input.SourceID == artifactID {
+				dependents = append(dependents, id)
+				break
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for _, id := range dependents {
+		if _, err := tx.ExecContext(ctx, `UPDATE document_work SET proposal='', inputs='[]' WHERE artifact_id=?`, id); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE artifacts SET review_status='needs-review', review_reason=? WHERE id=?`,
+			fmt.Sprintf("Referenced document %s was deleted; pending proposal discarded. Use /artifact revise to prepare a new proposal.", artifactID), id); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM artifacts WHERE id=? AND product_id=?`, artifactID, productID); err != nil {
+		return nil, err
+	}
+	if sessionID != "" {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM checkpoints WHERE session_id=? AND NOT EXISTS
+			(SELECT 1 FROM document_work WHERE session_id=?)`, sessionID, sessionID); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id=? AND NOT EXISTS
+			(SELECT 1 FROM document_work WHERE session_id=?)`, sessionID, sessionID); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return files, nil
 }

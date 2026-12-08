@@ -61,6 +61,8 @@ type Store interface {
 	RecordExternalArtifact(ctx context.Context, productID string, featureID *string, artifactType, title, filePath string) (*Artifact, error)
 	// ListArtifacts returns artifacts for a product, optionally filtered by feature.
 	ListArtifacts(ctx context.Context, productID string, featureID *string) ([]Artifact, error)
+	// DeleteArtifact removes a document, its revisions and linked conversation, returning files safe to remove.
+	DeleteArtifact(ctx context.Context, productID, artifactID string) ([]artifactfs.File, error)
 
 	// DeleteProduct removes a product and all related data (features, sessions, checkpoints, artifacts).
 	DeleteProduct(ctx context.Context, slug string) error

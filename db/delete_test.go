@@ -2,8 +2,167 @@ package db
 
 import (
 	"context"
+	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestDeleteArtifactCleansDocumentAndFlagsDependents(t *testing.T) {
+	s := newTestStore(t)
+	c := t.Context()
+	p, err := s.CreateProduct(c, "app", "App", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.RecordArtifact(c, p.ID, nil, "prd", "PRD", "prd.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := s.RecordArtifact(c, p.ID, nil, "spec", "Spec", "spec.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.CreateSession(c, p.ID, nil, "conversation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SaveCheckpoint(c, session.ID, "discussion", []byte(`[]`)); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveDocumentRevision(c, d.ID, 0, "# PRD", "Generated"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveDocumentRevision(c, target.ID, 0, "# Spec", "Generated", DocumentInput{SourceID: d.ID, Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveDocumentWork(c, d.ID, DocumentWork{Base: 1, Proposal: "# Proposal", SessionID: session.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RecordJiraIssue(c, d.ID, 0, "APP-1", "1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, ids := range [][2]string{{"other-product", d.ID}, {p.ID, "missing"}} {
+		if _, err = s.DeleteArtifact(c, ids[0], ids[1]); err == nil {
+			t.Fatal("deleted an artifact outside the product or a missing artifact")
+		}
+	}
+	// A failed delete must roll back the dependent review flag as well.
+	if _, err = s.db.ExecContext(c, `CREATE TRIGGER block_delete BEFORE DELETE ON artifacts BEGIN SELECT RAISE(ABORT, 'blocked'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DeleteArtifact(c, p.ID, d.ID); err == nil {
+		t.Fatal("expected deletion failure")
+	}
+	before, err := s.GetArtifactByType(c, p.ID, nil, "spec")
+	if err != nil || before.ReviewStatus != "current" {
+		t.Fatalf("failed deletion changed dependent: %+v %v", before, err)
+	}
+	if _, err = s.db.ExecContext(c, `DROP TRIGGER block_delete`); err != nil {
+		t.Fatal(err)
+	}
+	files, err := s.DeleteArtifact(c, p.ID, d.ID)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("delete legacy document: files=%v err=%v", files, err)
+	}
+	for _, table := range []string{"document_revisions", "document_work", "document_inputs", "jira_issues", "sessions", "checkpoints"} {
+		var count int
+		if err := s.db.QueryRowContext(c, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if table == "document_revisions" {
+			want = 1 // The dependent document retains its content.
+		}
+		if count != want {
+			t.Errorf("%s: got %d rows, want %d", table, count, want)
+		}
+	}
+	artifacts, err := s.ListArtifacts(c, p.ID, nil)
+	if err != nil || len(artifacts) != 1 || artifacts[0].ID != target.ID || artifacts[0].ReviewStatus != "needs-review" || !strings.Contains(artifacts[0].ReviewReason.String, d.ID) {
+		t.Fatalf("remaining artifacts=%+v err=%v", artifacts, err)
+	}
+}
+
+func TestDeleteArtifactInvalidatesDependentProposals(t *testing.T) {
+	for _, acceptedDependency := range []bool{false, true} {
+		t.Run(fmt.Sprint(acceptedDependency), func(t *testing.T) {
+			s := newTestStore(t)
+			c := t.Context()
+			p, err := s.CreateProduct(c, "app", "App", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			source, err := s.RecordArtifact(c, p.ID, nil, "prd", "PRD", "prd.md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err := s.RecordArtifact(c, p.ID, nil, "spec", "Spec", "spec.md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = s.SaveDocumentRevision(c, source.ID, 0, "# PRD", "Generated"); err != nil {
+				t.Fatal(err)
+			}
+			input := DocumentInput{SourceID: source.ID, Revision: 1}
+			var accepted []DocumentInput
+			if acceptedDependency {
+				accepted = append(accepted, input)
+			}
+			if err = s.SaveDocumentRevision(c, target.ID, 0, "# Spec", "Generated", accepted...); err != nil {
+				t.Fatal(err)
+			}
+			session, err := s.CreateSession(c, p.ID, nil, "conversation")
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := DocumentWork{Base: 1, Proposal: "# Proposed spec", SessionID: session.ID, Inputs: []DocumentInput{input}}
+			if err = s.SaveDocumentWork(c, target.ID, work); err != nil {
+				t.Fatal(err)
+			}
+			unrelated := DocumentWork{Base: 1, Proposal: "# Unrelated proposal", Inputs: []DocumentInput{{SourceID: target.ID, Revision: 1}}}
+			other, err := s.RecordArtifact(c, p.ID, nil, "glossary", "Glossary", "glossary.md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = s.SaveDocumentWork(c, other.ID, unrelated); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.db.ExecContext(c, `CREATE TRIGGER block_delete BEFORE DELETE ON artifacts BEGIN SELECT RAISE(ABORT, 'blocked'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.DeleteArtifact(c, p.ID, source.ID); err == nil {
+				t.Fatal("expected deletion failure")
+			}
+			got, err := s.DocumentWork(c, target.ID)
+			if err != nil || !reflect.DeepEqual(got, work) {
+				t.Fatalf("failed deletion changed work: %+v %v", got, err)
+			}
+			if _, err = s.db.ExecContext(c, `DROP TRIGGER block_delete`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.DeleteArtifact(c, p.ID, source.ID); err != nil {
+				t.Fatal(err)
+			}
+			got, err = s.DocumentWork(c, target.ID)
+			if err != nil || got.Proposal != "" || len(got.Inputs) != 0 || got.Base != work.Base || got.SessionID != session.ID {
+				t.Fatalf("dependent work not invalidated safely: %+v %v", got, err)
+			}
+			d, err := s.GetArtifactByType(c, p.ID, nil, "spec")
+			if err != nil || d == nil || d.ReviewStatus != "needs-review" || !strings.Contains(d.ReviewReason.String, source.ID) || !strings.Contains(d.ReviewReason.String, "/artifact revise") {
+				t.Fatalf("missing dependent guidance: %+v %v", d, err)
+			}
+			got, err = s.DocumentWork(c, other.ID)
+			if err != nil || !reflect.DeepEqual(got, unrelated) {
+				t.Fatalf("unrelated work changed: %+v %v", got, err)
+			}
+			h, err := s.DocumentHistory(c, target.ID)
+			if err != nil || len(h) != 1 || h[0].Content != "# Spec" {
+				t.Fatalf("accepted document changed: %+v %v", h, err)
+			}
+		})
+	}
+}
 
 func TestDeleteProduct(t *testing.T) {
 	store := newTestStore(t)

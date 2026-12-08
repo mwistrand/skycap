@@ -76,7 +76,7 @@ skycap version
 | `/next <set\|show\|clear>` | Save the next consequential action |
 | `/roadmap <context\|add\|move\|remove\|show>` | Set product direction and priorities |
 | `/launch <create\|draft\|check\|update\|status\|show>` | Review launch readiness and adoption |
-| `/artifact <open\|revise\|diff\|apply\|history\|discard\|import\|sync\|...>` | Iterate on working documents and track reviews |
+| `/artifact <open\|revise\|diff\|apply\|history\|discard\|import\|sync\|delete\|...>` | Iterate on working documents, delete documents, and track reviews |
 | `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
@@ -156,6 +156,8 @@ Only personal workspaces are in scope. Shared workspaces can wait.
 `revise` uses the saved document and discussion to prepare a complete proposed revision. `diff` shows changes against its base revision. `apply` accepts the proposal, saves the next immutable snapshot, and updates the Markdown file. Open questions may remain unresolved. `/artifact discard` removes a pending proposal. Reopening a document restores its conversation and pending proposal across restarts. Commands accept an optional document type or full artifact ID; omit it to use the open document. Use the ID when several documents share a type, such as deep dives.
 
 Use `@prd` in chat to load the latest saved PRD, or `@prd:v1` for an exact snapshot. `/artifact history` lists revisions and change summaries. Other generated document types support the same references and editing commands. References resolve within the current product and feature. Generated documents use the current saved PRD when one exists and record its revision. A later PRD revision flags those documents for review.
+
+Delete a document with `/artifact delete prd` (or a full artifact ID). Omit the reference to delete the open document. Review the summary, then run the displayed `/artifact delete <id> confirm` command. This permanently removes the document record, revision history, pending proposal, and linked conversation, and flags dependent documents for review. The generated Markdown file is removed only if its recorded filesystem identity still matches and no other artifact owns it, following the same checks as reset. Shared, replaced, and unverified files, recovery backups, and registered external files stay on disk; deleting an external reference only removes its registration.
 
 Generating again at the same recorded output location prepares a proposal for the existing document. Review and apply it before the saved file changes. Changing output locations creates a separate document at the new location.
 
