@@ -19,6 +19,7 @@ import (
 
 // App is the root Bubble Tea model for Skycap.
 type App struct {
+	documentID string
 	ctx        *config.AppContext
 	store      db.Store
 	globalCfg  *config.GlobalConfig
@@ -49,6 +50,7 @@ type App struct {
 	streamBuf             *strings.Builder      // accumulates the current AI response
 	streamCh              <-chan ai.StreamChunk // active stream channel
 	streamCancel          context.CancelFunc    // cancels the in-flight stream; nil between streams
+	streamSerial          uint64
 	// streamLogger is slog.Default() pre-scoped with turn_id so that
 	// every log entry produced inside one chat turn is greppable as a
 	// unit. Set by startStream, used everywhere stream lifecycle events
@@ -173,6 +175,7 @@ func NewApp(
 // later stream starting from an already-cancelled context. Pair with
 // endStream when the stream ends or errors out.
 func (a *App) startStream() context.Context {
+	a.streamSerial++
 	if a.streamCancel != nil {
 		a.streamCancel()
 	}
@@ -364,6 +367,24 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case generationCompletedMsg:
+		if msg.documentID != "" && msg.err == nil {
+			if msg.productID == a.currentProductID() {
+				if msg.proposal {
+					a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: "Proposed document changes saved. Review with /artifact diff " + msg.documentID + ", then /artifact apply " + msg.documentID})
+				} else if !a.streaming && a.streamSerial == msg.streamSerial && a.session == msg.originSession && a.dbSession == msg.originDBSession {
+					if d, e := a.findDocument(context.Background(), msg.documentID); e == nil {
+						if e = a.openDocument(context.Background(), d); e != nil {
+							a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: e.Error()})
+						} else {
+							a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: "Opened @" + d.Type + ":v1. Discuss open questions, then /artifact revise."})
+						}
+					}
+				}
+			}
+			if msg.proposal {
+				return a, nil
+			}
+		}
 		switch msg.failedAt {
 		case "write":
 			a.chatView.AddMessage(ChatMessage{
@@ -667,7 +688,12 @@ func (a *App) handleSubmit(msg SubmitMsg) (tea.Model, tea.Cmd) {
 		a.ensureSession()
 	}
 
-	a.session.AddUser(msg.Text)
+	resolved, err := a.resolveDocumentReferences(context.Background(), msg.Text)
+	if err != nil {
+		a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: err.Error()})
+		return a, nil
+	}
+	a.session.AddUser(resolved)
 
 	// Mark as streaming and show placeholder immediately. The actual API
 	// call runs asynchronously so the view renders the user message first.
@@ -708,7 +734,7 @@ func (a *App) handleStreamToken(msg StreamTokenMsg) (tea.Model, tea.Cmd) {
 	if msg.Token != "" {
 		a.streamBuf.WriteString(msg.Token)
 		// Update the last message (the in-progress AI message).
-		a.chatView.updateLastMessage(a.streamBuf.String())
+		a.chatView.replaceLastAIMessage(a.streamBuf.String())
 	}
 
 	if msg.Done {
@@ -858,10 +884,24 @@ func (a *App) completeGenerationCmd(content string) tea.Cmd {
 		return nil
 	}
 	gen := *a.generation
+	originSession, originDBSession, streamSerial := a.session, a.dbSession, a.streamSerial
 	store := a.store
 	bgCtx := a.bgCtx
 
 	return func() tea.Msg {
+		if gen.DocumentID != "" {
+			w, err := store.DocumentWork(bgCtx, gen.DocumentID)
+			if err == nil {
+				w.Base = gen.DocumentBase
+				w.Proposal = content
+				w.Inputs = gen.DocumentInputs
+				err = store.SaveDocumentWork(bgCtx, gen.DocumentID, w)
+			}
+			if err != nil {
+				return generationCompletedMsg{failedAt: "record", err: err}
+			}
+			return generationCompletedMsg{documentID: gen.DocumentID, productID: gen.ProductID, proposal: true}
+		}
 		file := artifactfs.File{Directory: gen.Directory, Path: gen.RelativePath}
 		root, err := file.Directory.Open(true)
 		if err == nil {
@@ -871,10 +911,17 @@ func (a *App) completeGenerationCmd(content string) tea.Cmd {
 		if err != nil {
 			return generationCompletedMsg{failedAt: "write", err: err}
 		}
-		if _, err := store.RecordGeneratedArtifact(bgCtx, gen.ProductID, gen.FeatureID, gen.ArtifactType, gen.Title, file, gen.Draft); err != nil {
+		artifact, err := store.RecordGeneratedArtifact(bgCtx, gen.ProductID, gen.FeatureID, gen.ArtifactType, gen.Title, file, gen.Draft)
+		if err != nil {
 			return generationCompletedMsg{failedAt: "record", err: err}
 		}
+		if err = store.SaveDocumentRevision(bgCtx, artifact.ID, 0, content, "Initial generated draft", gen.DocumentInputs...); err != nil {
+			return generationCompletedMsg{failedAt: "record", err: err}
+		}
+		documentID := artifact.ID
 		return generationCompletedMsg{
+			originSession: originSession, originDBSession: originDBSession, streamSerial: streamSerial,
+			documentID: documentID, productID: gen.ProductID,
 			path:      filepath.Join(file.Directory.BasePath(), file.Path),
 			wordCount: len(strings.Fields(content)),
 		}

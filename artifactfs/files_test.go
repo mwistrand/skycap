@@ -1,6 +1,7 @@
 package artifactfs
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -220,5 +221,77 @@ func TestResetRestoresClaimedReplacementWithoutClobberingNewSave(t *testing.T) {
 		if data, err := root.ReadFile(recovered); err != nil || string(data) != "replacement" {
 			t.Fatalf("lost raced replacement: %q, %v", data, err)
 		}
+	}
+}
+
+func TestWriteDocumentPreservesOpenEditorHandle(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err = root.WriteFile("prd.md", []byte("checked content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	editor, err := root.OpenFile("prd.md", os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer editor.Close()
+	identity, recovery, err := WriteDocument(root, "prd.md", "accepted proposal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity != "" && identityAt(root, "prd.md") != identity {
+		t.Fatal("recorded identity does not match published file")
+	}
+	// An editor can still save to the displaced inode after publication.
+	if err = editor.Truncate(0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = editor.WriteString("late in-place editor save"); err != nil {
+		t.Fatal(err)
+	}
+	if content, err := os.ReadFile(recovery); err != nil || string(content) != "late in-place editor save" {
+		t.Fatalf("lost editor save: %q, %v", content, err)
+	}
+	if content, err := root.ReadFile("prd.md"); err != nil || string(content) != "accepted proposal" {
+		t.Fatalf("published document: %q, %v", content, err)
+	}
+}
+
+func TestPublishDocumentPreservesSaveAfterClaim(t *testing.T) {
+	for _, occupied := range []bool{false, true} {
+		t.Run(fmt.Sprint(occupied), func(t *testing.T) {
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			for name, content := range map[string]string{"staged": "proposal", "backup": "displaced editor save"} {
+				if err = root.WriteFile(name, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if occupied {
+				if err = root.WriteFile("prd.md", []byte("newer atomic editor save"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = publishDocument(root, "staged", "prd.md", "backup")
+			if occupied && !os.IsExist(err) || !occupied && err != nil {
+				t.Fatalf("publish error: %v", err)
+			}
+			want := "proposal"
+			if occupied {
+				want = "newer atomic editor save"
+			}
+			if content, err := root.ReadFile("prd.md"); err != nil || string(content) != want {
+				t.Fatalf("current document: %q, %v", content, err)
+			}
+			if content, err := root.ReadFile("backup"); err != nil || string(content) != "displaced editor save" {
+				t.Fatalf("backup: %q, %v", content, err)
+			}
+		})
 	}
 }

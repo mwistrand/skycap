@@ -70,16 +70,6 @@ func (c *ChatView) AddMessage(msg ChatMessage) {
 	c.viewport.GotoBottom()
 }
 
-// updateLastMessage replaces the content of the last message (for streaming updates).
-func (c *ChatView) updateLastMessage(content string) {
-	if len(c.messages) == 0 {
-		return
-	}
-	c.messages[len(c.messages)-1].Content = content
-	c.rerender()
-	c.viewport.GotoBottom()
-}
-
 // replaceLastAIMessage finds the most recent AI message and replaces its content.
 // This is used to update the "..." placeholder when the AI produces no text
 // (e.g., tool-only responses), even if system messages were added after it.

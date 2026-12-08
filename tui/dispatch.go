@@ -21,14 +21,17 @@ import (
 
 // GenerationMeta tracks a pending artifact generation for post-stream handling.
 type GenerationMeta struct {
-	ArtifactType string
-	Directory    artifactfs.Directory
-	BasePath     string // resolved output directory for display
-	RelativePath string
-	Title        string
-	Draft        bool
-	ProductID    string
-	FeatureID    *string
+	DocumentInputs []db.DocumentInput
+	DocumentID     string
+	DocumentBase   int
+	ArtifactType   string
+	Directory      artifactfs.Directory
+	BasePath       string // resolved output directory for display
+	RelativePath   string
+	Title          string
+	Draft          bool
+	ProductID      string
+	FeatureID      *string
 }
 
 // EvidenceImport is transient selected material waiting for extraction.
@@ -530,7 +533,7 @@ func (a *App) handleLaunchCmd(ctx context.Context, args []string) *CommandResult
 }
 
 // handleArtifactCmd records source-of-truth and document-review metadata. It
-// deliberately never edits the artifact file, so human changes stay intact.
+// supports versioned document editing through explicit review and apply.
 func (a *App) handleArtifactCmd(ctx context.Context, args []string) *CommandResult {
 	if len(args) == 0 {
 		return sysMsg(artifactHelp())
@@ -547,6 +550,8 @@ func (a *App) handleArtifactCmd(ctx context.Context, args []string) *CommandResu
 	}
 
 	switch args[0] {
+	case "open", "revise", "diff", "apply", "history", "discard", "import", "sync":
+		return a.handleDocumentCmd(ctx, args)
 	case "register":
 		if len(args) != 4 {
 			return &CommandResult{Err: fmt.Errorf("usage: /artifact register <type> <title> <path>")}
@@ -1739,7 +1744,22 @@ Categories: beta-feedback, journey, defects, security, infrastructure, instrumen
 }
 
 func artifactHelp() string {
-	return `Artifact review
+	return `Working documents
+  /artifact open <type-or-id>
+  /artifact revise [type-or-id]
+  /artifact diff [type-or-id]
+  /artifact apply [type-or-id]
+  /artifact history [type-or-id]
+  /artifact discard [type-or-id]
+  /artifact import [type-or-id]
+  /artifact sync [type-or-id]
+
+Discuss questions after opening. Revise prepares a full Markdown proposal.
+Diff shows changes; apply saves a revision. Import saves editor changes.
+Sync restores the latest saved revision to disk, replacing editor changes.
+Reference @prd or @prd:v1 in chat.
+
+Artifact review
   /artifact register <type> <title> <path>
   /artifact show
   /artifact source <artifact-id>
@@ -2467,6 +2487,21 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 		}
 	}
 
+	var inputs []db.DocumentInput
+	if artifactType != "prd" {
+		source, e := a.store.GetArtifactByType(ctx, p.ID, nil, "prd")
+		if e != nil {
+			return &CommandResult{Err: e}
+		}
+		if source != nil {
+			h, e := a.documentHistory(ctx, source)
+			if e != nil {
+				return &CommandResult{Err: e}
+			}
+			req.System += documentContext(source, h[len(h)-1]) + "\nKeep the document's scope boundaries and unresolved questions explicit."
+			inputs = append(inputs, db.DocumentInput{SourceID: source.ID, Revision: len(h)})
+		}
+	}
 	// Resolve output path.
 	output, err := a.artifactOutput()
 	if err != nil {
@@ -2474,6 +2509,26 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 	}
 	basePath := output.BasePath()
 	relPath := ResolveArtifactPath(a.projectCfg, artifactType, featureSlug, topic, draft)
+
+	existingArtifacts, err := a.store.ListArtifacts(ctx, p.ID, featureID)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	for i := len(existingArtifacts) - 1; i >= 0; i-- {
+		existing := &existingArtifacts[i]
+		if existing.FileOwned && existing.Type == artifactType && existing.FilePath == relPath && existing.Directory == output {
+			if err = a.openDocument(ctx, existing); err != nil {
+				return &CommandResult{Err: err}
+			}
+			h, e := a.documentHistory(ctx, existing)
+			if e != nil {
+				return &CommandResult{Err: e}
+			}
+			req.System += documentContext(existing, h[len(h)-1]) + "\nRevise this document using the discussion. Preserve unresolved questions."
+			req.Messages = append(append([]ai.Message(nil), a.session.Messages...), req.Messages...)
+			return &CommandResult{StreamRequest: &req, Generation: &GenerationMeta{DocumentID: existing.ID, DocumentBase: len(h), ProductID: p.ID, ArtifactType: artifactType, DocumentInputs: inputs}}
+		}
+	}
 
 	title := titleCase(artifactType)
 	if draft {
@@ -2489,14 +2544,15 @@ func (a *App) handleGenerateCmd(ctx context.Context, args []string) *CommandResu
 		},
 		StreamRequest: &req,
 		Generation: &GenerationMeta{
-			ArtifactType: artifactType,
-			Directory:    output,
-			BasePath:     basePath,
-			RelativePath: relPath,
-			Title:        title,
-			Draft:        draft,
-			ProductID:    p.ID,
-			FeatureID:    featureID,
+			DocumentInputs: inputs,
+			ArtifactType:   artifactType,
+			Directory:      output,
+			BasePath:       basePath,
+			RelativePath:   relPath,
+			Title:          title,
+			Draft:          draft,
+			ProductID:      p.ID,
+			FeatureID:      featureID,
 		},
 	}
 }
@@ -2527,16 +2583,19 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 			}
 		}
 
-		a.session = ai.NewIntakeSession(p, f)
 		dbSess, err := a.store.CreateSession(ctx, p.ID, featureID, "intake")
 		if err != nil {
 			return &CommandResult{Err: fmt.Errorf("create session: %w", err)}
 		}
-		a.dbSession = dbSess
-		a.ctx.SessionID = dbSess.ID
-		if err := config.SaveContext(a.ctx); err != nil {
+		nextContext := *a.ctx
+		nextContext.SessionID = dbSess.ID
+		if err := config.SaveContext(&nextContext); err != nil {
 			return &CommandResult{Err: fmt.Errorf("save context: %w", err)}
 		}
+		a.session = ai.NewIntakeSession(p, f)
+		a.dbSession = dbSess
+		a.ctx.SessionID = dbSess.ID
+		a.documentID = ""
 
 		return sysMsg("Session started. Tell me about what you're building.")
 
@@ -2576,6 +2635,7 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 		return a.handleSessionDelete(ctx, args, p)
 
 	case "resume":
+		dbSession := a.dbSession
 		// Support resume-by-index: /session resume 2
 		if len(args) > 1 {
 			idx, err := strconv.Atoi(args[1])
@@ -2590,19 +2650,22 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 				return &CommandResult{Err: fmt.Errorf("session index %d out of range (1–%d)", idx, len(summaries))}
 			}
 			sess := summaries[idx-1].Session
-			a.dbSession = &sess
+			dbSession = &sess
 		}
 
-		if a.dbSession == nil {
+		if dbSession == nil {
 			// Try to find the most recent session.
-			sessions, _ := a.store.ListSessions(ctx, p.ID, nil)
+			sessions, err := a.store.ListSessions(ctx, p.ID, nil)
+			if err != nil {
+				return &CommandResult{Err: fmt.Errorf("list sessions: %w", err)}
+			}
 			if len(sessions) == 0 {
 				return &CommandResult{Err: fmt.Errorf("no sessions found — run /session start")}
 			}
-			a.dbSession = &sessions[0]
+			dbSession = &sessions[0]
 		}
 
-		cp, err := a.store.GetLatestCheckpoint(ctx, a.dbSession.ID)
+		cp, err := a.store.GetLatestCheckpoint(ctx, dbSession.ID)
 		if err != nil {
 			return &CommandResult{Err: fmt.Errorf("get checkpoint: %w", err)}
 		}
@@ -2638,12 +2701,20 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 
 		// If there's a significant time gap, inject a context-setting
 		// system message so the AI gracefully reorients.
-		gap := time.Since(a.dbSession.LastActive)
+		gap := time.Since(dbSession.LastActive)
 		if resumeGapMsg := buildResumeGapMessage(gap); resumeGapMsg != "" {
 			prompt += "\n\n" + resumeGapMsg
 		}
 
+		nextContext := *a.ctx
+		nextContext.SessionID = dbSession.ID
+		if err := config.SaveContext(&nextContext); err != nil {
+			return &CommandResult{Err: fmt.Errorf("save context: %w", err)}
+		}
 		a.session = ai.RestoreSession(prompt, tools, msgs)
+		a.dbSession = dbSession
+		a.ctx.SessionID = dbSession.ID
+		a.documentID = ""
 
 		// Replay messages into chat.
 		for _, m := range msgs {
@@ -2689,6 +2760,7 @@ func (a *App) handleSessionCmd(ctx context.Context, args []string) *CommandResul
 		return a.handleSessionRecap(ctx, args, p)
 
 	case "reset":
+		a.documentID = ""
 		a.session = nil
 		a.dbSession = nil
 		a.streamBuf.Reset()
@@ -2771,6 +2843,7 @@ func (a *App) handleSessionDelete(ctx context.Context, args []string, p *db.Prod
 
 	// If this was the active session, clear it.
 	if a.dbSession != nil && a.dbSession.ID == ss.ID {
+		a.documentID = ""
 		a.session = nil
 		a.dbSession = nil
 		a.ctx.SessionID = ""
@@ -3339,6 +3412,7 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 	// /product new return both SetProduct and StreamRequest, and the
 	// stream's intake tool callbacks read a.ctx.ProductSlug at fire time.
 	if result.SetProduct != nil {
+		a.documentID = ""
 		a.ctx.ProductSlug = *result.SetProduct
 		if p, err := a.store.GetProduct(context.Background(), *result.SetProduct); err == nil && p != nil {
 			a.contextBar.SetProduct(p.Name)
@@ -3356,6 +3430,7 @@ func (a *App) applyCommandResult(result *CommandResult) tea.Cmd {
 	}
 
 	if result.SetFeature != nil {
+		a.documentID = ""
 		slug := *result.SetFeature
 		if slug == "" {
 			a.ctx.FeatureSlug = ""

@@ -76,7 +76,7 @@ skycap version
 | `/next <set\|show\|clear>` | Save the next consequential action |
 | `/roadmap <context\|add\|move\|remove\|show>` | Set product direction and priorities |
 | `/launch <create\|draft\|check\|update\|status\|show>` | Review launch readiness and adoption |
-| `/artifact <register\|show\|source\|review\|update\|resolve>` | Track document authority and changes |
+| `/artifact <open\|revise\|diff\|apply\|history\|discard\|import\|sync\|...>` | Iterate on working documents and track reviews |
 | `/session <start\|checkpoint\|resume\|history\|reset>` | Manage AI conversation sessions |
 | `/reset [product] [feature]` | Delete data (requires `confirm`) |
 | `/status` | Show current product/feature context |
@@ -140,6 +140,28 @@ Generation uses the selected product and its intake readiness. Output is resolve
 3. `./docs/<product-slug>/` when the global setting is empty, relative to the matching project directory or current working directory.
 
 Skycap requires real directories along the artifact output path. Use `/export markdown <path>` to copy artifacts elsewhere. Product artifacts are written as `product.<type>.md`; feature artifacts go under `features/<slug>/<type>.md`. Changing output settings affects future generations; existing artifacts keep their recorded locations for export and reset.
+
+### Working documents
+
+Generation saves an initial Markdown revision in the database, writes the project file, and opens a document conversation if the current conversation and turn have not changed while saving. Otherwise, use `/artifact open <type-or-id>` to open it when ready. Answer its open questions in chat, then use this loop:
+
+```text
+/artifact open prd
+Only personal workspaces are in scope. Shared workspaces can wait.
+/artifact revise
+/artifact diff
+/artifact apply
+```
+
+`revise` uses the saved document and discussion to prepare a complete proposed revision. `diff` shows changes against its base revision. `apply` accepts the proposal, saves the next immutable snapshot, and updates the Markdown file. Open questions may remain unresolved. `/artifact discard` removes a pending proposal. Reopening a document restores its conversation and pending proposal across restarts. Commands accept an optional document type or full artifact ID; omit it to use the open document. Use the ID when several documents share a type, such as deep dives.
+
+Use `@prd` in chat to load the latest saved PRD, or `@prd:v1` for an exact snapshot. `/artifact history` lists revisions and change summaries. Other generated document types support the same references and editing commands. References resolve within the current product and feature. Generated documents use the current saved PRD when one exists and record its revision. A later PRD revision flags those documents for review.
+
+Generating again at the same recorded output location prepares a proposal for the existing document. Review and apply it before the saved file changes. Changing output locations creates a separate document at the new location.
+
+If an editor changes the Markdown file, applying a proposal stops. `/artifact import` saves the editor's content as a new revision and clears the old proposal; revise again against that revision. `/artifact sync` explicitly replaces the project file with the latest database snapshot. Use it to recover if a revision was saved but its file could not be written. Existing generated documents with recorded source locations acquire v1 when first opened. Earlier contents that were overwritten before this workflow cannot be recovered.
+
+Applying or synchronizing a document preserves the displaced file as `.skycap-document-*.bak` beside the Markdown file and reports its recovery path. This retains editor saves that race with publication, including writes through an already-open editor handle. If an editor publishes another file before Skycap can publish, that file stays in place and synchronization reports an error. Inspect and remove recovery files when no longer needed; reset leaves them intact. File synchronization preserves outstanding reviews. Use `/artifact resolve <id>` after addressing a review.
 
 ### Artifact review
 

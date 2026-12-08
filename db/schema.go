@@ -105,6 +105,7 @@ var migrations = []Migration{
 			return err
 		},
 	},
+	{Version: 16, Up: applyDocumentSchema},
 }
 
 // init enforces the invariant Migrate relies on: migrations are in

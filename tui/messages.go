@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/mwistrand/skycap/ai"
+	"github.com/mwistrand/skycap/db"
 )
 
 // MessageRole determines how a chat message is rendered.
@@ -44,10 +45,16 @@ type checkpointSavedMsg struct {
 // DB record. failedAt distinguishes which stage failed ("write" or
 // "record"); empty on success.
 type generationCompletedMsg struct {
-	path      string
-	wordCount int
-	failedAt  string
-	err       error
+	originSession   *ai.ConversationSession
+	originDBSession *db.Session
+	streamSerial    uint64
+	documentID      string
+	productID       string
+	proposal        bool
+	path            string
+	wordCount       int
+	failedAt        string
+	err             error
 }
 
 // evidenceExtractionCompletedMsg is the result of parsing and persisting a

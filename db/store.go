@@ -11,6 +11,12 @@ import (
 // Store defines all data access operations. Implementations must be safe for
 // concurrent use from a single goroutine (Skycap is single-threaded).
 type Store interface {
+	DocumentHistory(ctx context.Context, id string) ([]DocumentRevision, error)
+	DocumentWork(ctx context.Context, id string) (DocumentWork, error)
+	SaveDocumentWork(ctx context.Context, id string, work DocumentWork) error
+	SaveDocumentRevision(ctx context.Context, id string, base int, content, summary string, inputs ...DocumentInput) error
+	UpdateDocumentFile(ctx context.Context, id, identity string) error
+
 	// CreateProduct inserts a new product with the given slug, name, and description.
 	CreateProduct(ctx context.Context, slug, name, description string) (*Product, error)
 	// GetProduct returns the product with the given slug, or (nil, nil) if not found.

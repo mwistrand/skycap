@@ -84,7 +84,14 @@ func Write(root *os.Root, name string, content string) error {
 // WriteGenerated returns the identity of the file it publishes, captured from
 // the open temporary file. An unsupported filesystem returns an empty identity.
 func WriteGenerated(root *os.Root, name, content string) (string, error) {
-	return write(root, name, strings.NewReader(content), nil)
+	return write(root, name, strings.NewReader(content), nil, nil)
+}
+
+// WriteDocument preserves the displaced entry, including later saves through
+// open editor handles, and reports its recovery path even if publication fails.
+func WriteDocument(root *os.Root, name, content string) (identity, recovery string, err error) {
+	identity, err = write(root, name, strings.NewReader(content), nil, &recovery)
+	return
 }
 
 // Copy copies an open artifact, preserving its identity when exported onto itself.
@@ -93,11 +100,11 @@ func Copy(root *os.Root, name string, src *os.File) error {
 	if err != nil {
 		return err
 	}
-	_, err = write(root, name, src, info)
+	_, err = write(root, name, src, info, nil)
 	return err
 }
 
-func write(root *os.Root, name string, content io.Reader, source os.FileInfo) (string, error) {
+func write(root *os.Root, name string, content io.Reader, source os.FileInfo, recovery *string) (string, error) {
 	if !filepath.IsLocal(name) || filepath.Clean(name) == "." {
 		return "", fmt.Errorf("invalid artifact path %q", name)
 	}
@@ -138,10 +145,32 @@ func write(root *os.Root, name string, content io.Reader, source os.FileInfo) (s
 	if err := f.Close(); err != nil {
 		return "", err
 	}
+	if recovery != nil {
+		backup := ".skycap-document-" + rand.Text() + ".bak"
+		if err := parent.Rename(name, backup); err != nil && !os.IsNotExist(err) {
+			return "", err
+		} else if err == nil {
+			*recovery = filepath.Join(parent.Name(), backup)
+		}
+		if err := publishDocument(parent, tmp, name, backup); err != nil {
+			return "", err
+		}
+		return id, nil
+	}
 	if err := parent.Rename(tmp, name); err != nil {
 		return "", err
 	}
 	return id, nil
+}
+
+func publishDocument(parent *os.Root, tmp, name, backup string) error {
+	// Link publishes only if the destination is free, preserving any newer save.
+	if err := parent.Link(tmp, name); err != nil {
+		// Restore the previous entry only if the destination is still free.
+		_ = parent.Link(backup, name)
+		return err
+	}
+	return nil
 }
 
 type File struct {
