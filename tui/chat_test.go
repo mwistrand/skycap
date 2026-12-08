@@ -4,6 +4,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
 func TestReplaceLastAIMessageRemovesEmpty(t *testing.T) {
@@ -161,6 +165,31 @@ func TestRenderMessageTrimsAIWhitespace(t *testing.T) {
 
 	if strings.HasSuffix(rendered, "   \n\n") {
 		t.Error("AI message should have trailing whitespace trimmed")
+	}
+}
+
+func TestChatSystemDocumentLayout(t *testing.T) {
+	profile := lipgloss.ColorProfile()
+	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	const content = "# PRD\n\n" +
+		"word word word word word word word word word word word word word word word done.\n\n" +
+		"- Build APIs.\n- AI-assisted delivery.\n\n| ID | Requirement |\n|---|---|"
+	want := "# PRD\n\n" +
+		"word word word word word word word word\nword word word word word word word done.\n\n" +
+		"- Build APIs.\n- AI-assisted delivery.\n\n| ID | Requirement |\n|---|---|"
+	for _, profile := range []termenv.Profile{termenv.Ascii, termenv.TrueColor} {
+		t.Run(fmt.Sprint(profile), func(t *testing.T) {
+			lipgloss.SetColorProfile(profile)
+			cv := NewChatView(44, 30)
+			cv.AddMessage(ChatMessage{Role: RoleSystem, Content: content})
+			lines := strings.Split(ansi.Strip(cv.View()), "\n")
+			for i, line := range lines {
+				lines[i] = strings.TrimSpace(line)
+			}
+			if got := strings.TrimSpace(strings.Join(lines, "\n")); got != want {
+				t.Fatalf("document layout =\n%s\nwant:\n%s", got, want)
+			}
+		})
 	}
 }
 

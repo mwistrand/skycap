@@ -145,16 +145,16 @@ func (c *ChatView) renderMessage(msg ChatMessage, maxWidth int) string {
 		return StyleAIBorder.Width(maxWidth).Render(strings.TrimRight(msg.Content, " \t\n\r"))
 
 	case RoleCommand:
-		return StyleCommandMsg.Render("  ─ " + msg.Content)
+		return StyleCommandMsg.Width(maxWidth).Render("  ─ " + msg.Content)
 
 	case RoleArtifact:
 		return StyleArtifactBox.Width(maxWidth).Render(msg.Content)
 
 	case RoleSystem:
 		if strings.HasPrefix(msg.Content, "✗") {
-			return StyleErrorMsg.Render("  " + msg.Content)
+			return StyleErrorMsg.Width(maxWidth).Render("  " + msg.Content)
 		}
-		return StyleSystemMsg.Render("  " + msg.Content)
+		return StyleSystemMsg.Width(maxWidth).Render("  " + msg.Content)
 
 	default:
 		return msg.Content
