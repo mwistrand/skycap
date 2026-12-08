@@ -11,6 +11,7 @@ import (
 type HintBar struct {
 	inFeatureMode bool
 	width         int
+	status        string
 }
 
 // NewHintBar creates an empty hint bar.
@@ -30,6 +31,10 @@ func (h *HintBar) SetWidth(w int) {
 
 // View renders the hint bar.
 func (h *HintBar) View() string {
+	if h.status != "" {
+		return StyleHintBar.Width(h.width).MaxHeight(1).
+			Render(StyleHintKey.MaxWidth(h.width).Render("  " + h.status))
+	}
 	newlineHint := "Alt+Enter newline"
 	if runtime.GOOS == "darwin" {
 		newlineHint = "Option+Enter newline"
@@ -42,7 +47,7 @@ func (h *HintBar) View() string {
 		hints = []string{newlineHint, "/product", "/feature", "/generate", "/model", "/session", "/status", "/help"}
 	}
 
-	hints = append([]string{"Wheel/PgUp/PgDn scroll"}, hints...)
+	hints = append([]string{"Drag to copy", "Wheel/PgUp/PgDn scroll"}, hints...)
 
 	var styled []string
 	for _, hint := range hints {

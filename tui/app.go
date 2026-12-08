@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -15,6 +16,7 @@ import (
 	"github.com/mwistrand/skycap/artifactfs"
 	"github.com/mwistrand/skycap/config"
 	"github.com/mwistrand/skycap/db"
+	"github.com/mwistrand/skycap/internal/terminal"
 )
 
 // App is the root Bubble Tea model for Skycap.
@@ -31,6 +33,9 @@ type App struct {
 	hintBar        HintBar
 	commandPalette *CommandPalette // slash-command autocomplete
 	modelPicker    *ModelPicker    // non-nil when the model picker overlay is active
+
+	selection         *textSelection
+	clipboardStatusID uint64
 
 	loginCancel     context.CancelFunc
 	loginCtx        context.Context
@@ -228,7 +233,27 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
+	case selectionScrollMsg:
+		return a, a.scrollSelection(msg)
+
+	case clipboardCopiedMsg:
+		a.clipboardStatusID++
+		a.hintBar.status = "Selection copied to clipboard"
+		if msg.err != nil {
+			a.hintBar.status = "Copy failed: " + terminal.Text(msg.err.Error())
+		}
+		id := a.clipboardStatusID
+		return a, tea.Tick(4*time.Second, func(time.Time) tea.Msg {
+			return clearClipboardStatusMsg(id)
+		})
+	case clearClipboardStatusMsg:
+		if uint64(msg) == a.clipboardStatusID {
+			a.hintBar.status = ""
+		}
+		return a, nil
+
 	case tea.WindowSizeMsg:
+		a.selection = nil
 		a.width = msg.Width
 		a.height = msg.Height
 		a.layout()
@@ -274,7 +299,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.MouseMsg:
-		const chatTop = 3 // title, context bar, and separator
+		if handled, cmd := a.selectText(msg); handled {
+			return a, cmd
+		}
+		chatTop := a.chatTop()
 		if a.modelPicker != nil || a.loginCancel != nil ||
 			msg.X < 0 || msg.X >= a.width || msg.Y < chatTop || msg.Y >= chatTop+a.chatView.height {
 			return a, nil
@@ -283,6 +311,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, cmd
 
 	case tea.KeyMsg:
+		a.selection = nil
 		// When the model picker is active, delegate all keys to it.
 		if a.modelPicker != nil {
 			if msg.Type == tea.KeyCtrlC {
@@ -489,6 +518,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // View renders the full TUI layout.
 func (a *App) View() string {
+	if a.selection != nil {
+		return a.selection.view()
+	}
+	return a.renderView()
+}
+
+func (a *App) renderView() string {
 	w := a.width
 	h := a.height
 	bg := ColorBgMain
@@ -520,8 +556,7 @@ func (a *App) View() string {
 	sep := lipgloss.NewStyle().Foreground(ColorBorder).Background(bg).
 		Width(w).Render(strings.Repeat("─", w))
 
-	addLines(lipgloss.NewStyle().Background(ColorBgMain).Render("  ") + renderLogo())
-	addLines(a.contextBar.View())
+	addLines(a.headerView())
 	addLines(sep)
 	if a.modelPicker != nil {
 		addLines(a.modelPicker.View())
@@ -543,6 +578,15 @@ func (a *App) View() string {
 	rows = rows[:h]
 
 	return strings.Join(rows, "\n")
+}
+
+func (a *App) headerView() string {
+	title := lipgloss.NewStyle().Background(ColorBgMain).Render("  ") + renderLogo()
+	return title + "\n" + strings.TrimRight(a.contextBar.View(), "\n")
+}
+
+func (a *App) chatTop() int {
+	return lipgloss.Height(a.headerView()) + 1 // header separator
 }
 
 // handleModelsLoaded processes the result of an async model fetch.
@@ -605,7 +649,7 @@ func modelLabel(model, effort string) string {
 
 // chatViewHeight returns the current height available for the chat area.
 func (a *App) chatViewHeight() int {
-	const fixedChrome = 5
+	fixedChrome := a.chatTop() + 2 // prompt separator and hint bar
 	promptHeight := a.prompt.Height()
 	paletteHeight := a.commandPalette.Height()
 	h := a.height - fixedChrome - promptHeight - paletteHeight
@@ -1181,8 +1225,8 @@ func (a *App) completePalette() {
 
 // layout recalculates sub-component sizes based on the current terminal dimensions.
 func (a *App) layout() {
-	// title(1) + context(1) + headerSep(1) + promptSep(1) + hints(1) = 5
-	const fixedChrome = 5
+	a.contextBar.SetWidth(a.width)
+	fixedChrome := a.chatTop() + 2 // prompt separator and hint bar
 
 	a.prompt.SetMaxHeight(a.height / 2)
 	a.prompt.SetWidth(a.width - 2) // -2 for left padding in View
@@ -1203,7 +1247,6 @@ func (a *App) layout() {
 		chatHeight = 1
 	}
 
-	a.contextBar.SetWidth(a.width)
 	a.chatView.SetSize(a.width, chatHeight)
 	a.commandPalette.SetWidth(a.width)
 	a.hintBar.SetWidth(a.width)

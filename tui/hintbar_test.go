@@ -10,7 +10,7 @@ func TestHintBarViewContainsExpectedHints(t *testing.T) {
 	h.SetWidth(160)
 
 	view := h.View()
-	for _, hint := range []string{"Wheel/PgUp/PgDn scroll", "/product", "/feature", "/help"} {
+	for _, hint := range []string{"Drag to copy", "Wheel/PgUp/PgDn scroll", "/product", "/feature", "/help"} {
 		if !strings.Contains(view, hint) {
 			t.Errorf("expected %q in hint bar output", hint)
 		}
@@ -30,7 +30,7 @@ func TestHintBarViewSingleLine(t *testing.T) {
 
 func TestHintBarFeatureModeOrder(t *testing.T) {
 	h := NewHintBar()
-	h.SetWidth(120)
+	h.SetWidth(160)
 	h.SetFeatureMode(true)
 
 	view := h.View()
