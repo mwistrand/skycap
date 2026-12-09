@@ -4,6 +4,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,12 @@ const (
 	testKey      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	testWrongKey = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
+
+func TestSQLCipherInputHistoryDoesNotWaitForWriter(t *testing.T) {
+	testInputHistoryDoesNotWaitForWriter(t, func(file string) (*sql.DB, error) {
+		return OpenSQLCipher(file, testKey)
+	})
+}
 
 func TestOpenSQLCipher_RoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "encrypted.db")
@@ -35,6 +42,9 @@ func TestOpenSQLCipher_RoundTrip(t *testing.T) {
 		d.Close()
 		t.Fatalf("CreateProduct: %v", err)
 	}
+	if err := store.RecordInputHistory(ctx, "encrypted chat"); err != nil {
+		t.Fatal(err)
+	}
 	d.Close()
 
 	// Reopen with the correct key and verify we can read the row back.
@@ -51,6 +61,9 @@ func TestOpenSQLCipher_RoundTrip(t *testing.T) {
 	}
 	if p == nil || p.Name != "Test Product" {
 		t.Fatalf("expected to read back product, got %+v", p)
+	}
+	if entries, err := store2.ListInputHistory(ctx); err != nil || len(entries) != 1 || entries[0] != "encrypted chat" {
+		t.Fatalf("encrypted history = %q, %v", entries, err)
 	}
 }
 

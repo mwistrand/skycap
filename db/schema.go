@@ -106,6 +106,13 @@ var migrations = []Migration{
 		},
 	},
 	{Version: 16, Up: applyDocumentSchema},
+	{
+		Version: 17,
+		Up: func(tx *sql.Tx) error {
+			_, err := tx.Exec(`CREATE TABLE input_history (id INTEGER PRIMARY KEY, text TEXT NOT NULL)`)
+			return err
+		},
+	},
 }
 
 // init enforces the invariant Migrate relies on: migrations are in

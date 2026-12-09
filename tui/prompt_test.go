@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -197,6 +198,34 @@ func TestPromptHistoryEmpty(t *testing.T) {
 				t.Fatalf("%s: input = %q, want %q", key, got, draft)
 			}
 		}
+	}
+}
+
+func TestPromptHistoryRetainsLast100(t *testing.T) {
+	p := NewPromptInput()
+	for i := 0; i < 105; i++ {
+		p.input.SetValue(fmt.Sprintf("entry %d", i))
+		p.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	if len(p.history) != 100 {
+		t.Fatalf("history has %d entries, want 100", len(p.history))
+	}
+	p.input.SetValue("unfinished draft")
+	for i := 104; i >= 5; i-- {
+		p.Update(tea.KeyMsg{Type: tea.KeyUp})
+		if got, want := p.input.Value(), fmt.Sprintf("entry %d", i); got != want {
+			t.Fatalf("recalled %q, want %q", got, want)
+		}
+	}
+	p.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if got := p.input.Value(); got != "entry 5" {
+		t.Fatalf("oldest entry = %q, want entry 5", got)
+	}
+	for i := 0; i < 100; i++ {
+		p.Update(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	if got := p.input.Value(); got != "unfinished draft" {
+		t.Fatalf("restored draft = %q", got)
 	}
 }
 

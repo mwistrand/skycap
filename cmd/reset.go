@@ -19,7 +19,7 @@ func newResetCmd() *cobra.Command {
 		Short: "Clear data from the database",
 		Long: `Remove data from the Skycap database.
 
-  skycap reset                  Clear all products, sessions, and artifacts
+  skycap reset                  Clear all products, sessions, artifacts, and input history
   skycap reset <product>        Clear a specific product and its data
   skycap reset <product> <feat> Clear a specific feature and its data
 
@@ -63,12 +63,16 @@ func resetAll(ctx context.Context, store db.Store) error {
 	if err != nil {
 		return err
 	}
-	if len(products) == 0 {
+	history, err := store.ListInputHistory(ctx)
+	if err != nil {
+		return err
+	}
+	if len(products) == 0 && len(history) == 0 {
 		fmt.Println("Nothing to reset.")
 		return nil
 	}
 
-	fmt.Printf("This will permanently delete all %d product(s) and their data.\n", len(products))
+	fmt.Printf("This will permanently delete all %d product(s), their data, and input history.\n", len(products))
 	if !confirmAction() {
 		fmt.Println("Aborted.")
 		return nil

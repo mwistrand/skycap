@@ -95,7 +95,9 @@ Typing `/` in the prompt opens an autocomplete palette. Use the arrow keys to na
 
 Scroll over the chat with your mouse wheel or trackpad, or use Page Up/Page Down to read earlier messages. New output preserves your position while you read; scroll back to the bottom to follow responses automatically. Click and drag across text to highlight it; hold the mouse at the chat's top or bottom edge to scroll and extend the selection beyond the visible messages. Releasing the mouse copies the entire selection to the system clipboard and shows a confirmation in the hint bar. Clipboard failures appear there too (Linux requires wl-clipboard, xclip, or xsel). Hold Shift to use your terminal's own selection instead; Skycap cannot detect or confirm those copies.
 
-Outside the autocomplete palette, Up/Down recall submitted commands and prompts from the current run. Down past the newest entry restores your unfinished draft. In multiline input, arrow keys move between lines; history navigation starts at the first or last visual line. Recalled entries stay editable, and history is cleared when Skycap exits.
+Outside the autocomplete palette, Up/Down recall the last 100 submitted commands and chats, including entries from previous runs. Down past the newest entry restores your unfinished draft. In multiline input, arrow keys move between lines; history navigation starts at the first or last visual line. Recalled entries stay editable. History is shared across products in the current database, uses its configured encryption, and is cleared by a full `/reset confirm` or `skycap reset`.
+
+If the database is busy, Skycap skips saving that history entry and shows a warning so commands stay responsive. The entry remains available for recall during the current run.
 
 ### Evidence notebook
 

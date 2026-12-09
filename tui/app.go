@@ -111,6 +111,12 @@ func NewApp(
 	prompt := NewPromptInput()
 	hintBar := NewHintBar()
 	palette := NewCommandPalette()
+	if history, err := store.ListInputHistory(bgCtx); err != nil {
+		chat.AddMessage(ChatMessage{Role: RoleSystem, Content: "✗ Could not load input history: " + terminal.Text(err.Error())})
+	} else {
+		prompt.history = history
+		prompt.historyIndex = len(history)
+	}
 
 	if appCtx != nil && appCtx.ProductSlug != "" {
 		if p, err := store.GetProduct(context.Background(), appCtx.ProductSlug); err == nil && p != nil {
@@ -363,6 +369,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case SubmitMsg:
 		if a.modelPicker != nil {
 			return a, nil // ignore input while picker is open
+		}
+		if err := a.store.RecordInputHistory(a.bgCtx, msg.Text); err != nil {
+			a.chatView.AddMessage(ChatMessage{Role: RoleSystem, Content: "✗ Could not save input history: " + terminal.Text(err.Error())})
 		}
 		return a.handleSubmit(msg)
 

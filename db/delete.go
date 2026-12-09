@@ -121,6 +121,7 @@ func (s *SQLiteStore) DeleteAll(ctx context.Context) error {
 	defer tx.Rollback()
 
 	tables := []string{
+		"input_history",
 		"launch_checks",
 		"launch_reviews",
 		"roadmap_items",

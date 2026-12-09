@@ -84,6 +84,11 @@ func TestDocumentInputsFlagDependentArtifacts(t *testing.T) {
 }
 
 func TestDocumentMigrationPreservesExistingArtifacts(t *testing.T) {
+	original := migrations
+	t.Cleanup(func() { migrations = original })
+	for migrations[len(migrations)-1].Version > 15 {
+		migrations = migrations[:len(migrations)-1]
+	}
 	s := newTestStore(t)
 	c := context.Background()
 	p, err := s.CreateProduct(c, "old", "Old", "")
@@ -94,11 +99,7 @@ func TestDocumentMigrationPreservesExistingArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, query := range []string{"DROP TABLE document_inputs", "DROP TABLE document_work", "DROP TABLE document_revisions", "PRAGMA user_version=15"} {
-		if _, err = s.db.ExecContext(c, query); err != nil {
-			t.Fatal(err)
-		}
-	}
+	migrations = original
 	if err = Migrate(s.db); err != nil {
 		t.Fatal(err)
 	}

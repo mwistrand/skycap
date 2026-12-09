@@ -254,6 +254,9 @@ func TestDeleteAll(t *testing.T) {
 	p, _ := store.CreateProduct(ctx, "app", "App", "")
 	store.CreateFeature(ctx, p.ID, "auth", "Auth", "")
 	store.CreateProduct(ctx, "other", "Other", "")
+	if err := store.RecordInputHistory(ctx, "chat to clear"); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := store.DeleteAll(ctx); err != nil {
 		t.Fatalf("DeleteAll: %v", err)
@@ -262,6 +265,9 @@ func TestDeleteAll(t *testing.T) {
 	products, _ := store.ListProducts(ctx)
 	if len(products) != 0 {
 		t.Errorf("products = %d, want 0", len(products))
+	}
+	if history, err := store.ListInputHistory(ctx); err != nil || len(history) != 0 {
+		t.Fatalf("history after reset = %q, %v", history, err)
 	}
 }
 

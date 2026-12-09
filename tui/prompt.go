@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mwistrand/skycap/db"
 	"github.com/mwistrand/skycap/internal/terminal"
 )
 
@@ -101,6 +102,9 @@ func (p *PromptInput) Update(msg tea.Msg) (*PromptInput, tea.Cmd) {
 				return p, nil
 			}
 			p.history = append(p.history, text)
+			if len(p.history) > db.InputHistoryLimit {
+				p.history = p.history[len(p.history)-db.InputHistoryLimit:]
+			}
 			p.historyIndex = len(p.history)
 			p.draft = ""
 			p.input.Reset()

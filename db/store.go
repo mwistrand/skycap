@@ -11,6 +11,12 @@ import (
 // Store defines all data access operations. Implementations must be safe for
 // concurrent use from a single goroutine (Skycap is single-threaded).
 type Store interface {
+	// ListInputHistory returns the last InputHistoryLimit submissions, oldest first.
+	ListInputHistory(ctx context.Context) ([]string, error)
+	// RecordInputHistory appends nonempty input and discards entries beyond InputHistoryLimit.
+	// It fails quickly when a connection or write lock is unavailable.
+	RecordInputHistory(ctx context.Context, text string) error
+
 	DocumentHistory(ctx context.Context, id string) ([]DocumentRevision, error)
 	DocumentWork(ctx context.Context, id string) (DocumentWork, error)
 	SaveDocumentWork(ctx context.Context, id string, work DocumentWork) error

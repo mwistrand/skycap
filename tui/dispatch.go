@@ -3024,13 +3024,17 @@ func (a *App) resetAll(ctx context.Context, confirmed bool) *CommandResult {
 	if err != nil {
 		return &CommandResult{Err: err}
 	}
-	if len(products) == 0 {
+	history, err := a.store.ListInputHistory(ctx)
+	if err != nil {
+		return &CommandResult{Err: err}
+	}
+	if len(products) == 0 && len(history) == 0 {
 		return sysMsg("Nothing to reset.")
 	}
 
 	if !confirmed {
 		return sysMsg(fmt.Sprintf(
-			"WARNING: This will permanently delete all %d product(s), sessions, and generated artifacts. "+
+			"WARNING: This will permanently delete all %d product(s), sessions, generated artifacts, and input history. "+
 				"Configuration files and project-level files are not affected.\n\n"+
 				"Type /reset confirm to proceed.",
 			len(products)))
@@ -3043,6 +3047,9 @@ func (a *App) resetAll(ctx context.Context, confirmed bool) *CommandResult {
 	if err := a.store.DeleteAll(ctx); err != nil {
 		return &CommandResult{Err: fmt.Errorf("reset: %w", err)}
 	}
+	a.prompt.history = nil
+	a.prompt.historyIndex = 0
+	a.prompt.draft = ""
 	removed, cleanupErr := artifactfs.RemoveVerifiedFiles(files)
 
 	a.session = nil
