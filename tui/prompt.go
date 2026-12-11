@@ -35,7 +35,8 @@ func NewPromptInput() PromptInput {
 	ta.SetWidth(80)
 	ta.Placeholder = ""
 
-	// Enter submits; Alt+Enter inserts a newline.
+	// Enter submits; Alt+Enter inserts a newline. App.Update also translates
+	// terminal Shift+Enter sequences to Alt+Enter before routing input here.
 	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("alt+enter"))
 
 	bgStyle := lipgloss.NewStyle().Background(ColorBgMain)
@@ -135,9 +136,18 @@ func (p *PromptInput) Update(msg tea.Msg) (*PromptInput, tea.Cmd) {
 	}
 
 	var cmd tea.Cmd
+	// Let the textarea use the available space before it moves the cursor.
+	// Otherwise inserting a newline in a one-row input scrolls the first
+	// line away before resizeToContent has a chance to grow the input.
+	p.input.SetHeight(p.maxHeight)
 	p.input, cmd = p.input.Update(msg)
 	p.resizeToContent()
-	return p, cmd
+	// Reposition the cursor using the final height, including when content
+	// exceeds the height limit and must scroll.
+	p.input.View()
+	var scrollCmd tea.Cmd
+	p.input, scrollCmd = p.input.Update(nil)
+	return p, tea.Batch(cmd, scrollCmd)
 }
 
 // View renders the prompt.

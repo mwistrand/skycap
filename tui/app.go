@@ -236,6 +236,7 @@ func (a *App) Init() tea.Cmd {
 
 // Update handles all messages.
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	msg = normalizeShiftEnter(msg)
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {

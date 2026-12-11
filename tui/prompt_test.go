@@ -142,6 +142,23 @@ func TestSubmitEmptyNoOp(t *testing.T) {
 	}
 }
 
+func TestNewlineKeepsOriginalPromptVisible(t *testing.T) {
+	p := NewPromptInput()
+	p.SetProduct("project")
+	p.SetWidth(80)
+	p.View()
+	for i := 0; i < 3; i++ {
+		p.Update(tea.KeyMsg{Type: tea.KeyEnter, Alt: true})
+		view := p.View()
+		if !strings.Contains(view, "project") {
+			t.Fatalf("newline %d hid the original prompt: %q", i+1, view)
+		}
+		if p.Height() != i+2 {
+			t.Fatalf("height = %d, want %d", p.Height(), i+2)
+		}
+	}
+}
+
 func TestAltEnterDoesNotSubmit(t *testing.T) {
 	p := NewPromptInput()
 	p.SetWidth(80)

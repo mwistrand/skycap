@@ -35,9 +35,9 @@ func (h *HintBar) View() string {
 		return StyleHintBar.Width(h.width).MaxHeight(1).
 			Render(StyleHintKey.MaxWidth(h.width).Render("  " + h.status))
 	}
-	newlineHint := "Alt+Enter newline"
+	newlineHint := "Shift/Alt+Enter newline"
 	if runtime.GOOS == "darwin" {
-		newlineHint = "Option+Enter newline"
+		newlineHint = "Shift/Option+Enter newline"
 	}
 
 	var hints []string
